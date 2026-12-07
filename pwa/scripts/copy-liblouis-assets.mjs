@@ -27,6 +27,8 @@ const TABLES = [
   "digits6DotsPlusDot6.uti",
   "litdigits6Dots.uti",
   "litdigits6DotsPlusDot6.uti",
+  "loweredDigits6Dots.uti",
+  "chardefs.cti",
   "countries.cti",
   "text_nabcc.dis",
 
@@ -35,6 +37,23 @@ const TABLES = [
   "en-ueb-g1.ctb",
   "en-ueb-chardefs.uti",
   "en-ueb-math.ctb",
+
+  // English 8-Dot Computer Braille (code/punctuation preservation).
+  "en-us-comp8.ctb",
+
+  // Spanish Grade 1 and its dependency chain.
+  "es-g1.ctb",
+  "es-chardefs.cti",
+  "es-translation.cti",
+
+  // Hindi (Devanagari) Grade 1 and its dependency chain.
+  "hi-in-g1.utb",
+  "devanagari.cti",
+  "en-in-g1.ctb",
+
+  // Nemeth Mathematics and its dependency chain.
+  "nemeth.ctb",
+  "nemethdefs.cti",
 
   // French (Braille français unifié) Grade 2 and its dependency chain.
   "fr-bfu-g2.ctb",

@@ -9,6 +9,8 @@ import { Button } from "@/components/Button";
 import { IconArrowLeft } from "@/components/Icons";
 import { toggleActive, toggleInactive } from "@/components/PageShell";
 import { useAnnounce } from "@/core/a11y/AriaLive";
+import { bridgeClient } from "@/core/bridge/bridgeClient";
+import type { BrailleInputEvent } from "@/core/bridge/bridgeTypes";
 import {
   parseCompactProtocol,
   type BrailleCell,
@@ -42,6 +44,7 @@ export default function HardwareEmulatorPage() {
   const [loop, setLoop] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
+  const [lastInputNotice, setLastInputNotice] = useState<string | null>(null);
   const playTimer = useRef<number | null>(null);
 
   const parsed = useMemo(() => parseCompactProtocol(input), [input]);
@@ -118,6 +121,36 @@ export default function HardwareEmulatorPage() {
     setPosition(0);
     announce("Reset to first frame.");
   }, [announce]);
+
+  const emitDisplayInput = useCallback(
+    (ev: BrailleInputEvent) => {
+      bridgeClient.emitSimulatedInput(ev);
+      if (ev.type === "pan_left") {
+        stepBy(-1);
+        const msg = "Emitted pan_left";
+        setLastInputNotice(msg);
+        announce(msg, "polite");
+      } else if (ev.type === "pan_right") {
+        stepBy(1);
+        const msg = "Emitted pan_right";
+        setLastInputNotice(msg);
+        announce(msg, "polite");
+      } else if (ev.type === "prev_block") {
+        const msg = "Emitted prev_block";
+        setLastInputNotice(msg);
+        announce(msg, "polite");
+      } else if (ev.type === "next_block") {
+        const msg = "Emitted next_block";
+        setLastInputNotice(msg);
+        announce(msg, "polite");
+      } else if (ev.type === "route_cursor") {
+        const msg = `Emitted route_cursor at cell ${ev.cellIndex + 1}`;
+        setLastInputNotice(msg);
+        announce(msg, "polite");
+      }
+    },
+    [announce, stepBy]
+  );
 
   // Spoken summary of the current frame for screen-reader users — the visual
   // dot grid is meaningless without this.
@@ -272,8 +305,68 @@ export default function HardwareEmulatorPage() {
               : `Frame ${position + 1} of ${totalFrames} — cellStart ${currentFrame?.cellStart ?? 0}`}
           </p>
           <div className="flex items-end gap-2 overflow-x-auto py-2" data-testid="emulator-cells">
-            {renderCells(currentFrame, cellWidth)}
+            {renderCells(currentFrame, cellWidth, (cellIndex) =>
+              emitDisplayInput({ type: "route_cursor", cellIndex })
+            )}
           </div>
+        </section>
+
+        <section
+          aria-label="Simulated braille display input"
+          className="rounded-2xl border border-surface-border bg-surface-1 p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-stone-100">
+              Simulated Braille Display Keys
+            </h2>
+            {lastInputNotice && (
+              <span
+                role="status"
+                data-testid="emulator-last-input"
+                className="text-xs font-mono text-primary-200"
+              >
+                {lastInputNotice}
+              </span>
+            )}
+          </div>
+          <div
+            role="group"
+            aria-label="Simulated braille display keys"
+            data-testid="emulator-input-controls"
+            className="flex flex-wrap gap-2"
+          >
+            <Button
+              variant="secondary"
+              onClick={() => emitDisplayInput({ type: "pan_left" })}
+              data-testid="emulator-pan-left"
+            >
+              Pan Left
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => emitDisplayInput({ type: "pan_right" })}
+              data-testid="emulator-pan-right"
+            >
+              Pan Right
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => emitDisplayInput({ type: "prev_block" })}
+              data-testid="emulator-prev-block"
+            >
+              Prev Block
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => emitDisplayInput({ type: "next_block" })}
+              data-testid="emulator-next-block"
+            >
+              Next Block
+            </Button>
+          </div>
+          <p className="text-xs text-stone-300">
+            Click or activate any braille cell above to emit a cursor-routing key event.
+          </p>
         </section>
       </div>
     </div>
@@ -283,25 +376,43 @@ export default function HardwareEmulatorPage() {
 // Render a row of cells padded out to the selected width so the visual matches
 // what the hardware will physically display — empty positions show as blank
 // cells, not as nothing.
-function renderCells(frame: TactileFrame | undefined, width: CellWidth) {
+function renderCells(
+  frame: TactileFrame | undefined,
+  width: CellWidth,
+  onRouteCursor: (cellIndex: number) => void
+) {
   const cells = frame?.cells ?? [];
   const padded: (BrailleCell | null)[] = [];
   for (let i = 0; i < Math.max(width, cells.length); i++) {
     padded.push(cells[i] ?? null);
   }
-  return padded.map((cell, i) => <Cell key={i} cell={cell} />);
+  return padded.map((cell, i) => (
+    <Cell key={i} index={i} cell={cell} onRouteCursor={onRouteCursor} />
+  ));
 }
 
-function Cell({ cell }: { cell: BrailleCell | null }) {
+function Cell({
+  index,
+  cell,
+  onRouteCursor,
+}: {
+  index: number;
+  cell: BrailleCell | null;
+  onRouteCursor: (cellIndex: number) => void;
+}) {
   const active = (dot: number) => (cell ? cell.dots.includes(dot) : false);
   return (
-    <div
-      className="grid grid-cols-2 gap-1 p-2 rounded-lg bg-surface-2 border border-surface-border"
-      aria-hidden="true"
+    <button
+      type="button"
+      onClick={() => onRouteCursor(index)}
+      aria-label={`Route cursor to cell ${index + 1}`}
+      data-testid={`emulator-route-cell-${index}`}
+      className="grid grid-cols-2 gap-1 p-2 rounded-lg bg-surface-2 border border-surface-border hover:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors shrink-0"
     >
       {[1, 4, 2, 5, 3, 6, 7, 8].map((dot) => (
         <span
           key={dot}
+          aria-hidden="true"
           className={`w-4 h-4 rounded-full border ${
             active(dot)
               ? "bg-primary-400 border-primary-200 shadow-[0_0_8px_currentColor] text-primary-100"
@@ -309,6 +420,6 @@ function Cell({ cell }: { cell: BrailleCell | null }) {
           }`}
         />
       ))}
-    </div>
+    </button>
   );
 }

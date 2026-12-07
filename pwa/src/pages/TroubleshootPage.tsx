@@ -9,8 +9,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/Button";
 import { IconArrowLeft } from "@/components/Icons";
+import { InstallPrompt } from "@/components/InstallPrompt";
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { useSettingsStore } from "@/core/store/settingsStore";
+import { getBuildInfo } from "@/core/utils/buildInfo";
+import { validateEnvironment, type EnvironmentReport } from "@/core/utils/envValidation";
+import {
+  checkReadiness,
+  type ReadinessReport,
+  LANGUAGE_LABELS,
+} from "@/core/utils/offlineReadiness";
+import type { LiblouisTableId } from "@/modules/tactile-output/liblouisAdapter";
 import {
   detectCapability,
   queryMediaPermission,
@@ -248,6 +257,13 @@ export default function TroubleshootPage() {
             ))}
           </ul>
         </section>
+
+        <InstallPrompt />
+
+        <BuildInfoSection />
+        <OfflineReadinessSection />
+        <EnvironmentCheckSection />
+        <MigrationSection />
       </div>
     </div>
   );
@@ -327,4 +343,109 @@ function permissionToReport(
     reason: `${kind === "camera" ? "Camera" : "Microphone"} access hasn't been granted yet.`,
     suggestion: "Re-run setup to grant access.",
   };
+}
+
+// --- Phase 7 Diagnostic Sections ---
+
+function BuildInfoSection() {
+  const info = getBuildInfo();
+  return (
+    <section aria-label="Build information" className="space-y-2">
+      <h2 className="text-sm font-semibold text-stone-300 uppercase tracking-wider">Build Info</h2>
+      <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+        <InfoRow label="Version" value={info.version} />
+        <InfoRow label="Built" value={info.timestamp ? new Date(info.timestamp).toLocaleString() : "dev"} />
+        <InfoRow label="Commit" value={info.commit || "—"} />
+      </div>
+    </section>
+  );
+}
+
+function OfflineReadinessSection() {
+  const [report, setReport] = useState<ReadinessReport | null>(null);
+
+  useEffect(() => {
+    void checkReadiness().then(setReport);
+  }, []);
+
+  if (!report) return null;
+
+  return (
+    <section aria-label="Offline readiness" className="space-y-2">
+      <h2 className="text-sm font-semibold text-stone-300 uppercase tracking-wider">Offline Readiness</h2>
+      <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+        <StatusRow label="App Shell" status={report.appShell} />
+        <StatusRow label="Liblouis Runtime" status={report.liblouisRuntime} />
+        {(Object.entries(report.tables) as [LiblouisTableId, string][]).map(([id, status]) => (
+          <StatusRow key={id} label={`Table: ${LANGUAGE_LABELS[id] ?? id}`} status={status as "cached" | "missing" | "unknown"} />
+        ))}
+        <InfoRow label="Service Worker" value={report.serviceWorkerState} />
+        <InfoRow label="Cache Storage" value={report.estimatedStorageKB != null ? `~${report.estimatedStorageKB} KB` : "unknown"} />
+        <InfoRow label="Last Online" value={report.lastOnlineAt ? new Date(report.lastOnlineAt).toLocaleTimeString() : "—"} />
+      </div>
+    </section>
+  );
+}
+
+function EnvironmentCheckSection() {
+  const [report, setReport] = useState<EnvironmentReport | null>(null);
+
+  useEffect(() => {
+    setReport(validateEnvironment());
+  }, []);
+
+  if (!report) return null;
+
+  return (
+    <section aria-label="Environment checks" className="space-y-2">
+      <h2 className="text-sm font-semibold text-stone-300 uppercase tracking-wider">Environment</h2>
+      <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+        {report.checks.map((check) => (
+          <div key={check.id} className="flex items-baseline gap-2">
+            <span className={`text-xs font-mono ${check.passed ? "text-emerald-400" : "text-rose-400"}`}>
+              {check.passed ? "✓" : "✗"}
+            </span>
+            <span className="text-sm text-stone-200">{check.label}</span>
+            {!check.passed && check.suggestion && (
+              <span className="text-xs text-stone-400"> — {check.suggestion}</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MigrationSection() {
+  const appVersion = useSettingsStore((s) => s.appVersion);
+  const lastMigratedAt = useSettingsStore((s) => s.lastMigratedAt);
+
+  return (
+    <section aria-label="State migration" className="space-y-2">
+      <h2 className="text-sm font-semibold text-stone-300 uppercase tracking-wider">State</h2>
+      <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+        <InfoRow label="Settings Version" value={`v7 (app ${appVersion})`} />
+        <InfoRow label="Last Migrated" value={lastMigratedAt ? new Date(lastMigratedAt).toLocaleString() : "never"} />
+      </div>
+    </section>
+  );
+}
+
+function InfoRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between items-baseline gap-2">
+      <span className="text-sm text-stone-400">{label}</span>
+      <span className="text-sm text-stone-200 font-mono">{value}</span>
+    </div>
+  );
+}
+
+function StatusRow({ label, status }: { label: string; status: "cached" | "missing" | "unknown" }) {
+  const color = status === "cached" ? "text-emerald-400" : status === "missing" ? "text-rose-400" : "text-stone-500";
+  return (
+    <div className="flex justify-between items-baseline gap-2">
+      <span className="text-sm text-stone-400">{label}</span>
+      <span className={`text-sm font-mono ${color}`}>{status}</span>
+    </div>
+  );
 }

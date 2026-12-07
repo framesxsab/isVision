@@ -1,3 +1,9 @@
+import type { AccessibleDocument } from "../../core/document/AccessibleDocument";
+import {
+  createDocumentFromText,
+  documentToTactileText,
+} from "../../core/document/AccessibleDocument";
+
 // Input adapters for the Tactile Lab — clipboard paste, local file read, and a
 // cross-route handoff so other modules (Reader, future Touch Explorer) can ship
 // text into the lab without coupling to its React state.
@@ -80,16 +86,53 @@ export interface HandoffPayload {
   text: string;
   source: string;
   at: number;
+  recommendedMode?: "g1" | "g2";
+  document?: AccessibleDocument;
 }
 
-// Stash text for the Tactile Lab to pick up on its next mount. We trim to the
-// same cap the file/clipboard paths use so a giant article can't blow up the
-// page.
-export function pushTactileHandoff(text: string, source: string): void {
+export function detectCodeOrMath(text: string): boolean {
+  if (!text || typeof text !== "string") return false;
+  const codePatterns = [
+    /```[\s\S]*?```/,
+    /\b(function|const|let|var|class|def|return|import|export|typeof)\b/,
+    /[{};][\s]*$/,
+    /=>/,
+    /\\[a-zA-Z]+(\{.*?\})?/,
+    /\b(sin|cos|tan|log|lim|int)\b\s*\(/,
+  ];
+  return codePatterns.some((pattern) => pattern.test(text));
+}
+
+// Stash text or an AccessibleDocument for the Tactile Lab to pick up on its next
+// mount. We trim to the same cap the file/clipboard paths use so a giant article
+// can't blow up the page.
+export function pushTactileHandoff(
+  input: string | AccessibleDocument,
+  source: string,
+  options?: { recommendedMode?: "g1" | "g2" }
+): void {
+  let text = "";
+  let doc: AccessibleDocument | undefined;
+  let recommendedMode = options?.recommendedMode;
+
+  if (typeof input === "string") {
+    text = input;
+    const isCode = detectCodeOrMath(text);
+    if (!recommendedMode && isCode) recommendedMode = "g1";
+    doc = createDocumentFromText(text, { source, title: `Handoff from ${source}` });
+  } else {
+    doc = input;
+    const tactile = documentToTactileText(doc);
+    text = tactile.text;
+    if (!recommendedMode) recommendedMode = tactile.recommendedMode;
+  }
+
   const payload: HandoffPayload = {
     text: text.slice(0, MAX_INPUT_CHARS),
     source,
     at: Date.now(),
+    recommendedMode,
+    document: doc,
   };
   try {
     sessionStorage.setItem(TACTILE_HANDOFF_KEY, JSON.stringify(payload));
@@ -113,7 +156,14 @@ export function takeTactileHandoff(): HandoffPayload | null {
     ) {
       return null;
     }
-    return parsed as HandoffPayload;
+    const payload = parsed as HandoffPayload;
+    if (!payload.document) {
+      payload.document = createDocumentFromText(payload.text, {
+        source: payload.source,
+        title: `Imported from ${payload.source}`,
+      });
+    }
+    return payload;
   } catch {
     return null;
   }

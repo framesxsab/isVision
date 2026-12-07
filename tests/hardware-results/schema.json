@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "HardwareValidationRun",
+  "type": "object",
+  "required": [
+    "isVisionVersion",
+    "commitSha",
+    "os",
+    "deviceManufacturer",
+    "deviceModel",
+    "firmware",
+    "connection",
+    "brlttyVersion",
+    "brlapiVersion",
+    "cellCount",
+    "dotCount",
+    "testResults",
+    "latencyMetrics",
+    "disconnectBehavior",
+    "reconnectBehavior",
+    "classification",
+    "notes"
+  ],
+  "properties": {
+    "isVisionVersion": { "type": "string", "example": "0.3.0-rc" },
+    "commitSha": { "type": "string", "example": "6ff664b22a28447e65f2e70f3676c7f9dec13176" },
+    "os": { "type": "string", "example": "Windows 11 Pro 23H2 (Build 22631)" },
+    "deviceManufacturer": { "type": "string", "example": "Freedom Scientific" },
+    "deviceModel": { "type": "string", "example": "Focus 40 Blue 5th Gen" },
+    "firmware": { "type": "string", "example": "5.82-35" },
+    "connection": { "type": "string", "enum": ["USB", "Bluetooth"] },
+    "brlttyVersion": { "type": "string", "example": "6.6" },
+    "brlapiVersion": { "type": "string", "example": "0.8.5" },
+    "cellCount": { "type": "integer", "example": 40 },
+    "dotCount": { "type": "integer", "example": 8 },
+    "testResults": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step", "testFixture", "expectedOutput", "observedResult", "passed"],
+        "properties": {
+          "step": { "type": "string", "example": "A. Connect display" },
+          "testFixture": { "type": "string", "example": "alphabet.txt" },
+          "expectedOutput": { "type": "string" },
+          "observedResult": { "type": "string" },
+          "passed": { "type": "boolean" }
+        }
+      }
+    },
+    "latencyMetrics": {
+      "type": "object",
+      "required": ["sampleCount", "p50Ms", "p95Ms", "minMs", "maxMs", "measurementMethodology"],
+      "properties": {
+        "sampleCount": { "type": "integer" },
+        "p50Ms": { "type": "number" },
+        "p95Ms": { "type": "number" },
+        "minMs": { "type": "number" },
+        "maxMs": { "type": "number" },
+        "measurementMethodology": { "type": "string" }
+      }
+    },
+    "disconnectBehavior": { "type": "string" },
+    "reconnectBehavior": { "type": "string" },
+    "classification": {
+      "type": "string",
+      "enum": ["VALIDATED", "VALIDATED WITH LIMITATIONS", "FAILED VALIDATION", "NOT TESTED"]
+    },
+    "notes": { "type": "string" }
+  }
+}

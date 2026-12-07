@@ -3,6 +3,7 @@ import {
   TACTILE_HANDOFF_KEY,
   MAX_INPUT_BYTES,
   MAX_INPUT_CHARS,
+  detectCodeOrMath,
   isAllowedTextFile,
   pushTactileHandoff,
   readTextFile,
@@ -124,5 +125,56 @@ describe("tactile handoff via sessionStorage", () => {
   it("caps handed-off text at the same character limit as file imports", () => {
     pushTactileHandoff("a".repeat(MAX_INPUT_CHARS + 50), "reader");
     expect(takeTactileHandoff()?.text.length).toBe(MAX_INPUT_CHARS);
+  });
+
+  it("detects code patterns and automatically recommends Grade 1 Computer Braille", () => {
+    const codeSnippet = "const calculateSum = (a, b) => { return a + b; };";
+    expect(detectCodeOrMath(codeSnippet)).toBe(true);
+
+    pushTactileHandoff(codeSnippet, "Reader");
+    const payload = takeTactileHandoff();
+    expect(payload?.recommendedMode).toBe("g1");
+  });
+
+  it("does not tag plain text as code", () => {
+    const plainText = "The quick brown fox jumps over the lazy dog.";
+    expect(detectCodeOrMath(plainText)).toBe(false);
+
+    pushTactileHandoff(plainText, "Reader");
+    const payload = takeTactileHandoff();
+    expect(payload?.recommendedMode).toBeUndefined();
+    expect(payload?.document).toBeDefined();
+    expect(payload?.document?.blocks[0]?.text).toBe(plainText);
+  });
+
+  it("preserves full AccessibleDocument structure and auto-selects Grade 1 when code is in document", () => {
+    const doc = {
+      version: "1.0" as const,
+      metadata: {
+        title: "Coding Guide",
+        createdAt: Date.now(),
+        sourceType: "reader" as const,
+      },
+      blocks: [
+        {
+          id: "head-1",
+          type: "heading" as const,
+          text: "Python 101",
+        },
+        {
+          id: "code-1",
+          type: "code" as const,
+          text: "print('hello')",
+          structure: { rawCode: "print('hello')" },
+        },
+      ],
+    };
+
+    pushTactileHandoff(doc, "Reader");
+    const payload = takeTactileHandoff();
+    expect(payload).toBeDefined();
+    expect(payload?.document?.blocks).toHaveLength(2);
+    expect(payload?.document?.blocks[1]?.type).toBe("code");
+    expect(payload?.recommendedMode).toBe("g1");
   });
 });

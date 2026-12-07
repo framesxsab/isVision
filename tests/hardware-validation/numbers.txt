@@ -1,0 +1,8 @@
+# Fixture ID: fixture-numbers-01
+# Description: Numeric sequence 1 through 0 with UEB numeric prefix
+# Translation Table: en-ueb-g1
+# Expected Cell Count: 11
+# Expected Braille Cells: ⠼⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚
+# Expected Dot Masks: [60, 1, 3, 9, 25, 17, 11, 27, 19, 10, 26]
+# ---
+1234567890

@@ -1,23 +1,55 @@
 /**
- * useVisionAssistant — Camera capture → AI description → Speech pipeline.
+ * useVisionAssistant — Camera capture → AI description → Jev triage → Speech pipeline.
  *
- * State machine: idle → capturing → analyzing → speaking → idle
- * Uses NVIDIA's free vision API for image description.
+ * Implements Articles 10, 18, and 30 of the isVision Production Engineering Master Instructions,
+ * and Step 11:
+ * - Task-oriented vision execution across 5 standardized modes.
+ * - Single source of truth for prompts (visionModes.ts) with prompt injection defenses.
+ * - Normalized Jev System One triage integration with timeout isolation and fallbacks.
+ * - Grounded anti-hallucination warning enforcement (no invented warnings).
+ * - Canonical AccessibleDocument conversion for structured cross-modal handoff.
+ * - Privacy-safe telemetry metrics without sensitive image or text logging.
  */
 
-import { useState, useCallback, useRef } from "react";
-import { describeImage } from "@/core/ai/NvidiaClient";
+import { useState, useCallback, useRef, useEffect } from "react";
+import {
+  describeVisualSceneWithFallback,
+  triageVisualScene,
+  type VisionProviderSource,
+  type VisionSourceLabel,
+  type VisionTriage,
+} from "@/core/ai/visionProvider";
+import { terminateOfflineOcrWorker } from "@/core/ai/offlineOcrProvider";
+import {
+  analyzeFrame,
+  MAX_ANALYSIS_WIDTH,
+  type FrameAnalysisResult,
+} from "./frameAnalyzer";
+import {
+  type VisionMode,
+  VISION_MODES,
+  DEFAULT_VISION_MODE,
+  buildVisionPrompt,
+} from "./visionModes";
+import {
+  createDocumentFromVision,
+  type AccessibleDocument,
+} from "@/core/document/AccessibleDocument";
+import { recordVisionTelemetry } from "@/core/ai/visionTelemetry";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { earcons } from "@/core/audio/Earcons";
+import { hapticEngine } from "@/core/haptics/HapticEngine";
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { useSettingsStore } from "@/core/store/settingsStore";
 
-type VisionState = "idle" | "capturing" | "analyzing" | "speaking";
+export type VisionState = "idle" | "capturing" | "analyzing" | "speaking";
 
-interface HistoryEntry {
+export interface HistoryEntry {
   id: string;
   description: string;
+  mode: VisionMode;
   timestamp: number;
+  providerLabel?: VisionSourceLabel;
 }
 
 // How long to wait between the "hold still" prompt and the actual frame
@@ -26,34 +58,77 @@ interface HistoryEntry {
 const HOLD_STILL_DELAY_MS = 700;
 
 // Minimum sharpness score (variance of Laplacian) before we accept a frame.
-// 10 is deliberately permissive — low-light or low-contrast scenes score
-// lower than a brightly-lit desktop. We still pick the sharpest of 3 frames,
-// but we don't reject outright unless the image is essentially blank (< 10).
 const MIN_SHARPNESS = 10;
+
+// Framing guidance cadence (~2.5 FPS) and spoken/ARIA debounce (>= 2.5s).
+const FRAMING_INTERVAL_MS = 400;
+const GUIDANCE_DEBOUNCE_MS = 2500;
+const AUTO_CAPTURE_STEADY_FRAMES = 3;
 
 export function useVisionAssistant() {
   const [state, setState] = useState<VisionState>("idle");
+  const [mode, setModeState] = useState<VisionMode>(DEFAULT_VISION_MODE);
+  const [target, setTarget] = useState<string>("");
   const [description, setDescription] = useState("");
+  const [document, setDocument] = useState<AccessibleDocument | null>(null);
+  const [triage, setTriage] = useState<VisionTriage | null>(null);
+  const [tactileRecommendation, setTactileRecommendation] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [framingStatus, setFramingStatus] = useState<FrameAnalysisResult | null>(null);
+  const [autoCaptureEnabled, setAutoCaptureEnabled] = useState(false);
+  const [resultProviderLabel, setResultProviderLabel] = useState<VisionSourceLabel | null>(null);
+
   const announce = useAnnounce();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const captureAbortRef = useRef<AbortController | null>(null);
   const retainHistory = useSettingsStore((s) => s.visionRetainHistory);
-  // Hold the current retain setting in a ref so capture handlers — which are
-  // captured at hook-init time — always see the latest user choice without
-  // triggering a useCallback rebuild.
   const retainHistoryRef = useRef(retainHistory);
   retainHistoryRef.current = retainHistory;
+  const offlineOcrOnly = useSettingsStore((s) => s.offlineOcrOnly);
+  const offlineOcrOnlyRef = useRef(offlineOcrOnly);
+  offlineOcrOnlyRef.current = offlineOcrOnly;
+
+  const autoCaptureRef = useRef(autoCaptureEnabled);
+  autoCaptureRef.current = autoCaptureEnabled;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const prevGrayRef = useRef<Uint8Array | null>(null);
+  const steadyFramesRef = useRef(0);
+  const lastGuidanceAtRef = useRef(0);
+  const lastGuidanceTextRef = useRef("");
+  const analysisCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const targetRef = useRef(target);
+  targetRef.current = target;
+
+  const setMode = useCallback(
+    (newMode: VisionMode, options?: { silent?: boolean }) => {
+      setModeState(newMode);
+      const def = VISION_MODES[newMode] ?? VISION_MODES[DEFAULT_VISION_MODE];
+      if (!options?.silent) {
+        announce(def.spokenConfirmation);
+        speechEngine.interrupt(def.spokenConfirmation);
+      }
+    },
+    [announce]
+  );
 
   const startCamera = useCallback(async (video: HTMLVideoElement) => {
     videoRef.current = video;
 
-    // Cascade through increasingly permissive constraints. The `min` values
-    // in the original code threw OverconstrainedError on portrait mobile because
-    // many phones report their smallest supported dimension as width in portrait.
     const attempts: MediaStreamConstraints[] = [
-      { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+      {
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: false,
+      },
       { video: { facingMode: { ideal: "environment" } }, audio: false },
       { video: true, audio: false },
     ];
@@ -67,7 +142,6 @@ export function useVisionAssistant() {
       } catch (err) {
         lastErr = err;
         const name = err instanceof Error ? err.name : "";
-        // Only retry on constraint/device errors; permission denial is final.
         if (name === "NotAllowedError" || name === "PermissionDeniedError") break;
       }
     }
@@ -84,8 +158,6 @@ export function useVisionAssistant() {
       video.setAttribute("playsinline", "true");
       await video.play();
 
-      // Wait for the first real frame before allowing capture — without
-      // this, videoWidth can be 0 and the canvas comes out empty.
       if (video.readyState < 2) {
         await new Promise<void>((resolve) => {
           const onReady = () => {
@@ -96,10 +168,9 @@ export function useVisionAssistant() {
         });
       }
 
-      // Ask the camera for continuous autofocus where the browser/device
-      // supports it. Many laptop webcams default to fixed focus, which is
-      // why text in their feed looks soft.
       const track = stream.getVideoTracks()[0];
+      setCameraActive(true);
+      setError(null);
       if (track && "getCapabilities" in track) {
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -119,9 +190,7 @@ export function useVisionAssistant() {
             await (track as any).applyConstraints?.({ advanced: [wanted] });
           }
         } catch {
-          // Constraint application is best-effort — older or restricted
-          // browsers throw on advanced constraints. The base stream is
-          // still usable, just without continuous AF tuning.
+          // Best effort constraint application
         }
       }
     } catch (err) {
@@ -134,6 +203,10 @@ export function useVisionAssistant() {
   const stopCamera = useCallback(() => {
     captureAbortRef.current?.abort();
     captureAbortRef.current = null;
+    setCameraActive(false);
+    setFramingStatus(null);
+    prevGrayRef.current = null;
+    steadyFramesRef.current = 0;
     if (videoRef.current?.srcObject) {
       const tracks = (videoRef.current.srcObject as MediaStream).getTracks();
       tracks.forEach((t) => t.stop());
@@ -141,15 +214,131 @@ export function useVisionAssistant() {
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      void terminateOfflineOcrWorker();
+    };
+  }, []);
+
+  const processVisionResult = useCallback(
+    async ({
+      rawDescription,
+      activeMode,
+      activeTarget,
+      source,
+      visionProvider,
+      providerLabel,
+      visionDurationMs,
+      captureStartMs,
+      abortSignal,
+    }: {
+      rawDescription: string;
+      activeMode: VisionMode;
+      activeTarget?: string;
+      source: "camera" | "upload";
+      visionProvider: VisionProviderSource;
+      providerLabel: VisionSourceLabel;
+      visionDurationMs: number;
+      captureStartMs: number;
+      abortSignal: AbortSignal;
+    }) => {
+      setDescription(rawDescription);
+      setResultProviderLabel(providerLabel);
+      setError(null);
+
+      const triageStart = performance.now();
+      const triageResult = await triageVisualScene(
+        { description: rawDescription, mode: activeMode, source },
+        abortSignal
+      );
+      const triageDurationMs = performance.now() - triageStart;
+      setTriage(triageResult);
+
+      const docStart = performance.now();
+      const doc = createDocumentFromVision(rawDescription, {
+        triage: triageResult,
+        mode: activeMode,
+        source,
+        title: `AI Vision (${VISION_MODES[activeMode]?.label ?? activeMode})`,
+      });
+      const docDurationMs = performance.now() - docStart;
+      setDocument(doc);
+
+      const entry: HistoryEntry = {
+        id: Date.now().toString(),
+        description: rawDescription,
+        mode: activeMode,
+        timestamp: Date.now(),
+        providerLabel,
+      };
+      setHistory((prev) =>
+        [entry, ...prev].slice(0, retainHistoryRef.current ? 10 : 1)
+      );
+
+      // Tactile recommendation hint (Section 16: purely advisory)
+      if (triageResult.tactileBenefit >= 0.7 || activeMode === "explain_layout") {
+        setTactileRecommendation(
+          "This result contains spatial structure. Tactile exploration may be useful."
+        );
+      } else {
+        setTactileRecommendation(null);
+      }
+
+      // Speech prioritization (Section 11 & 13)
+      let spokenText = rawDescription;
+      if (triageResult.hasGroundedWarning && triageResult.groundedWarningText) {
+        earcons.error();
+        spokenText = `Warning! ${triageResult.groundedWarningText}. ${rawDescription}`;
+      } else if (triageResult.priority === 1) {
+        earcons.warning();
+        spokenText = `Important scene information: ${rawDescription}`;
+      } else {
+        earcons.success();
+      }
+
+      if (activeMode === "find_object" && activeTarget) {
+        if (!spokenText.toLowerCase().includes(activeTarget.toLowerCase())) {
+          spokenText = `Searching for ${activeTarget}: ${spokenText}`;
+        }
+      }
+
+      if (
+        (activeMode === "read_text" || triageResult.hasText) &&
+        !rawDescription.toLowerCase().includes("text")
+      ) {
+        spokenText += " Readable text detected in view.";
+      }
+
+      const speechStart = performance.now();
+      const firstUsefulAudioMs = speechStart - captureStartMs;
+
+      recordVisionTelemetry({
+        vision_mode: activeMode,
+        capture_source: source,
+        vision_provider: visionProvider,
+        vision_duration_ms: visionDurationMs,
+        triage_duration_ms: triageDurationMs,
+        triage_provider: triageResult.provider,
+        triage_fallback: triageResult.provider === "fallback",
+        document_conversion_ms: docDurationMs,
+        speech_start_ms: firstUsefulAudioMs,
+        total_first_useful_audio_ms: firstUsefulAudioMs,
+      });
+
+      setState("speaking");
+      announce("Description ready");
+      speechEngine.interrupt(spokenText);
+      setState("idle");
+    },
+    [announce]
+  );
+
   const captureAndDescribe = useCallback(
-    async (context?: string) => {
+    async (customContext?: string) => {
       if (state === "analyzing" || state === "capturing") return;
       const video = videoRef.current;
       if (!video) return;
 
-      // Refuse to capture an empty frame. Without this check, tapping the
-      // shutter before the camera has produced its first frame sends a
-      // blank image to the model and gets back "I can't see anything".
       if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
         const msg = "Camera is still warming up. Please wait a moment and try again.";
         setError(msg);
@@ -158,19 +347,18 @@ export function useVisionAssistant() {
         return;
       }
 
+      const activeMode = modeRef.current;
+      const activeTarget = targetRef.current;
+      const captureStartMs = performance.now();
+
       setState("capturing");
       setError(null);
       earcons.capture();
       announce("Hold still");
       speechEngine.interrupt("Hold still.");
 
-      // Give the user a real moment to stabilize the device after the
-      // "hold still" prompt before we actually grab the frame. Without
-      // this delay every photo is taken in mid-motion.
       await new Promise((resolve) => setTimeout(resolve, HOLD_STILL_DELAY_MS));
 
-      // Re-check after the delay — the camera may have stopped, the page
-      // may have unmounted, or the user may have navigated away.
       if (!videoRef.current || videoRef.current.readyState < 2) {
         setState("idle");
         return;
@@ -196,26 +384,31 @@ export function useVisionAssistant() {
       captureAbortRef.current = abort;
 
       try {
-        const result = await describeImage(frame.base64, context, abort.signal);
+        const prompt =
+          customContext || buildVisionPrompt(activeMode, { target: activeTarget });
+        const visionStart = performance.now();
+        const result = await describeVisualSceneWithFallback({
+          base64Image: frame.base64,
+          context: prompt,
+          mode: activeMode,
+          offlineOcrOnly: offlineOcrOnlyRef.current,
+          signal: abort.signal,
+        });
+        const visionDurationMs = performance.now() - visionStart;
+
         if (abort.signal.aborted) return;
 
-        setDescription(result);
-        setError(null);
-
-        const entry: HistoryEntry = {
-          id: Date.now().toString(),
-          description: result,
-          timestamp: Date.now(),
-        };
-        setHistory((prev) =>
-          [entry, ...prev].slice(0, retainHistoryRef.current ? 10 : 1)
-        );
-
-        setState("speaking");
-        earcons.success();
-        announce("Description ready");
-        speechEngine.interrupt(result);
-        setState("idle");
+        await processVisionResult({
+          rawDescription: result.description,
+          activeMode,
+          activeTarget,
+          source: "camera",
+          visionProvider: result.provider,
+          providerLabel: result.providerLabel,
+          visionDurationMs,
+          captureStartMs,
+          abortSignal: abort.signal,
+        });
       } catch (err) {
         if (abort.signal.aborted) return;
         const msg =
@@ -228,11 +421,25 @@ export function useVisionAssistant() {
         earcons.error();
         setState("idle");
         speechEngine.interrupt(msg);
+
+        recordVisionTelemetry({
+          vision_mode: activeMode,
+          capture_source: "camera",
+          vision_provider: "nvidia",
+          vision_duration_ms: performance.now() - captureStartMs,
+          triage_duration_ms: 0,
+          triage_provider: "none",
+          triage_fallback: true,
+          document_conversion_ms: 0,
+          speech_start_ms: 0,
+          total_first_useful_audio_ms: 0,
+          error_class: err instanceof Error ? err.name : "UnknownError",
+        });
       } finally {
         if (captureAbortRef.current === abort) captureAbortRef.current = null;
       }
     },
-    [state, announce]
+    [state, announce, processVisionResult]
   );
 
   const describeFromFile = useCallback(
@@ -243,6 +450,10 @@ export function useVisionAssistant() {
         speechEngine.interrupt(msg);
         return;
       }
+
+      const activeMode = modeRef.current;
+      const activeTarget = targetRef.current;
+      const captureStartMs = performance.now();
 
       setState("analyzing");
       setError(null);
@@ -255,23 +466,31 @@ export function useVisionAssistant() {
       try {
         const base64 = await fileToBase64(file);
         if (abort.signal.aborted) return;
-        const result = await describeImage(base64, undefined, abort.signal);
+
+        const prompt = buildVisionPrompt(activeMode, { target: activeTarget });
+        const visionStart = performance.now();
+        const result = await describeVisualSceneWithFallback({
+          base64Image: base64,
+          context: prompt,
+          mode: activeMode,
+          offlineOcrOnly: offlineOcrOnlyRef.current,
+          signal: abort.signal,
+        });
+        const visionDurationMs = performance.now() - visionStart;
+
         if (abort.signal.aborted) return;
-        setDescription(result);
-        setError(null);
 
-        const entry: HistoryEntry = {
-          id: Date.now().toString(),
-          description: result,
-          timestamp: Date.now(),
-        };
-        setHistory((prev) =>
-          [entry, ...prev].slice(0, retainHistoryRef.current ? 10 : 1)
-        );
-
-        setState("speaking");
-        speechEngine.interrupt(result);
-        setState("idle");
+        await processVisionResult({
+          rawDescription: result.description,
+          activeMode,
+          activeTarget,
+          source: "upload",
+          visionProvider: result.provider,
+          providerLabel: result.providerLabel,
+          visionDurationMs,
+          captureStartMs,
+          abortSignal: abort.signal,
+        });
       } catch (err) {
         if (abort.signal.aborted) return;
         const msg =
@@ -283,11 +502,25 @@ export function useVisionAssistant() {
         setError(msg);
         setState("idle");
         speechEngine.interrupt(msg);
+
+        recordVisionTelemetry({
+          vision_mode: activeMode,
+          capture_source: "upload",
+          vision_provider: "nvidia",
+          vision_duration_ms: performance.now() - captureStartMs,
+          triage_duration_ms: 0,
+          triage_provider: "none",
+          triage_fallback: true,
+          document_conversion_ms: 0,
+          speech_start_ms: 0,
+          total_first_useful_audio_ms: 0,
+          error_class: err instanceof Error ? err.name : "UnknownError",
+        });
       } finally {
         if (captureAbortRef.current === abort) captureAbortRef.current = null;
       }
     },
-    [announce]
+    [announce, processVisionResult]
   );
 
   const repeatDescription = useCallback(() => {
@@ -300,15 +533,102 @@ export function useVisionAssistant() {
 
   const clearHistory = useCallback(() => {
     setDescription("");
+    setDocument(null);
+    setTriage(null);
+    setResultProviderLabel(null);
+    setTactileRecommendation(null);
     setHistory([]);
     setError(null);
     announce("Vision history cleared");
     speechEngine.interrupt("Vision history cleared.");
   }, [announce]);
 
+  // Real-time framing guidance loop (~2.5 FPS) while camera preview is active.
+  useEffect(() => {
+    if (!cameraActive) return;
+
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || stateRef.current !== "idle") return;
+      if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+        return;
+      }
+
+      const scale = Math.min(1, MAX_ANALYSIS_WIDTH / video.videoWidth);
+      const targetW = Math.max(16, Math.round(video.videoWidth * scale));
+      const targetH = Math.max(16, Math.round(video.videoHeight * scale));
+
+      let canvas = analysisCanvasRef.current;
+      if (!canvas) {
+        canvas = window.document.createElement("canvas");
+        analysisCanvasRef.current = canvas;
+      }
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+      const imageData = ctx.getImageData(0, 0, targetW, targetH);
+      const analysis = analyzeFrame(imageData, prevGrayRef.current);
+      prevGrayRef.current = analysis.gray;
+      setFramingStatus(analysis);
+
+      const now = Date.now();
+      const shouldAnnounce =
+        now - lastGuidanceAtRef.current >= GUIDANCE_DEBOUNCE_MS &&
+        (analysis.guidanceMessage !== lastGuidanceTextRef.current ||
+          now - lastGuidanceAtRef.current >= GUIDANCE_DEBOUNCE_MS * 2);
+
+      if (shouldAnnounce) {
+        lastGuidanceAtRef.current = now;
+        lastGuidanceTextRef.current = analysis.guidanceMessage;
+        announce(analysis.guidanceMessage, "polite");
+        speechEngine.speak(analysis.guidanceMessage, {
+          priority: "status",
+          remember: false,
+        });
+      }
+
+      if (autoCaptureRef.current) {
+        if (analysis.readyToCapture) {
+          steadyFramesRef.current += 1;
+          if (steadyFramesRef.current >= AUTO_CAPTURE_STEADY_FRAMES) {
+            steadyFramesRef.current = 0;
+            earcons.capture();
+            hapticEngine.vibrate([40]);
+            void captureAndDescribe();
+          }
+        } else {
+          steadyFramesRef.current = 0;
+        }
+      } else {
+        steadyFramesRef.current = 0;
+      }
+    }, FRAMING_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [cameraActive, announce, captureAndDescribe]);
+
   return {
     state,
+    mode,
+    setMode,
+    target,
+    setTarget,
     description,
+    document,
+    triage,
+    resultProviderLabel,
+    tactileRecommendation,
+    framingStatus,
+    autoCaptureEnabled,
+    setAutoCaptureEnabled,
+    cameraActive,
     history,
     error,
     startCamera,
@@ -320,11 +640,6 @@ export function useVisionAssistant() {
   };
 }
 
-// Capture up to 3 frames spaced ~150ms apart and return the sharpest one.
-// Without this, a single bad-luck frame (mid-blink-of-shutter, AF hunting,
-// auto-exposure adjusting) ruins the description even when the user held
-// still. We measure sharpness via the variance of the Laplacian on a
-// downsampled grayscale crop — a standard motion-blur detector.
 async function captureSharpFrame(
   video: HTMLVideoElement
 ): Promise<{ base64: string; sharpness: number } | null> {
@@ -365,9 +680,6 @@ async function captureSharpFrame(
   return best;
 }
 
-// Variance of the Laplacian on a center crop, downsampled for speed.
-// Lower variance = more uniform pixels = blurrier image. This is the
-// standard OpenCV technique adapted for canvas pixels.
 function measureSharpness(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -379,13 +691,11 @@ function measureSharpness(
   const img = ctx.getImageData(cx, cy, cropSize, cropSize);
   const data = img.data;
 
-  // Convert to grayscale into a Float32Array for the Laplacian step.
   const gray = new Float32Array(cropSize * cropSize);
   for (let i = 0, j = 0; i < data.length; i += 4, j++) {
     gray[j] = 0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!;
   }
 
-  // 4-neighbour Laplacian kernel: center * 4 - up - down - left - right.
   let sum = 0;
   let sumSq = 0;
   let count = 0;

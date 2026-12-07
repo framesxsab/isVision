@@ -50,6 +50,11 @@ class EarconsImpl {
     this.playTone([1000], [0.02], "square", 0.08);
   }
 
+  /** Cautionary alert tone — warning, hazard */
+  warning() {
+    this.playTone([520, 390], [0.1, 0.15], "triangle", 0.15);
+  }
+
   private playTone(
     frequencies: number[],
     durations: number[],

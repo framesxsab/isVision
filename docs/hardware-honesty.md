@@ -6,15 +6,22 @@ isVisible is a prototype. This page states plainly what works today, what is sti
 
 The Tactile Output Lab turns text into braille frames entirely in your browser. Liblouis handles translation (Grade 1 debug plus Grade 2 tables for English UEB, French, and German). Frames go out over Web Serial or WebHID, or export as JSON Lines and the compact v1 text protocol for downstream tooling. Nothing here produces raised dots by itself. On a phone, "haptic feedback" means vibration, not braille.
 
+## What the Local Companion Bridge (Phase 6) does
+
+The local companion service (`tools/bridge/server.py`) acts as a secure, authenticated local bridge between the browser PWA and native assistive technology (such as BRLTTY/BrlAPI):
+
+- **Local loopback only**: Binds strictly to `127.0.0.1` and `::1`. It is never exposed to LAN or WAN interfaces.
+- **Explicit authentication**: Connections require an authenticated session pairing token (`secrets.token_urlsafe`) generated locally by the companion. Web pages on arbitrary domains cannot control local assistive devices.
+- **BRLTTY / BrlAPI relay**: Relays structured braille dots and text to an existing BRLTTY daemon. **This is an application bridge, not an operating-system accessibility driver or NVDA plugin.** It does not replace BRLTTY or communicate directly with raw USB endpoints without BRLTTY.
+- **Hardware validation status**: Protocol schemas, authentication, mock adapters, backpressure queues, and disconnect lifecycles are fully tested with automated suites. However, **physical refreshable braille display testing on physical hardware was NOT performed in this environment** because physical braille hardware was not connected.
+
 ## What tactile_serve.py does
 
-The Python bridge reads the compact protocol and dispatches each frame to one of three sinks:
+The legacy Python bridge reads the compact protocol and dispatches each frame to one of three sinks:
 
 - `stdout` pretty-prints events for debugging, with no extra dependencies.
 - `serial:<port>` relays the stream byte-for-byte to a serial device via pyserial, so firmware on the other end sees exactly what the PWA sent.
 - `brltty` sends each frame's dot masks through BrlAPI `writeDots` to a running BRLTTY daemon, using the optional `python3-brlapi` bindings.
-
-That third sink deserves precision: **this is a relay, not a driver.** isVisible connects to BRLTTY, which already owns the display. It does not enumerate USB HID braille devices, does not speak any vendor's USB protocol, and cannot replace BRLTTY. If BRLTTY is not running, the sink does nothing.
 
 ## What the firmware does
 
@@ -22,10 +29,11 @@ Two Arduino sketches accept the compact protocol. The single-cell target drives 
 
 ## What isVisible does NOT do yet
 
-- No native USB HID braille display enumeration.
-- No JAWS or NVDA driver.
-- No 40-cell commercial replacement. The strip tops out at 8 cells.
-- No guarantee of raised-dot fidelity. The software emits correct dot masks; whether pins physically rise depends on hardware we do not ship.
+- No native operating system accessibility driver (NVDA addon, JAWS driver, VoiceOver extension).
+- No direct raw USB HID braille device driver bypass.
+- No cloud relay or remote hardware control (bridge traffic remains strictly local).
+- No background OS surveillance, screen scraping, or global keyboard hooks.
+- No claim of validated physical braille pin movement without connected physical hardware.
 
 ## Cost context
 

@@ -1,214 +1,258 @@
 /**
- * useReader — Manages the reading lifecycle for the Accessible Reader.
+ * useReader — Manages the reading and semantic navigation lifecycle for the Accessible Reader.
  *
- * Splits content into chunks, reads them sequentially via SpeechEngine,
- * supports pause/resume, skip forward/backward, and speed control.
+ * Implements Phase 5 of the isVision Production Engineering Master Instructions:
+ * - Operates on canonical AccessibleDocument without flattening technical semantics.
+ * - Supports two-level hierarchical semantic navigation:
+ *     document -> section/heading -> block -> code line / table cell
+ * - Contextual controls for code blocks (indentation, syntax modes) and tables (row/column coordinates).
+ * - Verbosity controls (concise, standard, detailed) and Code Speech modes (natural, detailed).
+ * - Session-scoped position persistence with line and cell coordinates.
+ * - Privacy-safe telemetry without logging text content or code.
  */
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { cleanContent, splitIntoChunks } from "./contentCleaner";
+import { cleanContent } from "./contentCleaner";
 import { splitIntoSentences } from "./readingHelpers";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { detectSpeechSynthesis } from "@/core/utils/capabilities";
+import {
+  type AccessibleDocument,
+  type AccessibleBlock,
+  type ReaderVerbosity,
+  type CodeSpeechMode,
+  blockToSpokenText,
+  formatSpokenCodeLine,
+  formatSpokenTableCell,
+  createDocumentFromText,
+  createDocumentFromHtml,
+} from "@/core/document/AccessibleDocument";
+import { recordReaderTelemetry } from "./readerTelemetry";
+import { bridgeClient } from "@/core/bridge/bridgeClient";
+import { useBridgeStore } from "@/core/bridge/bridgeStore";
+import { applyBrailleInputEvent } from "./brailleInputController";
+import {
+  canZoomIn as canMathAstZoomIn,
+  formatMathBreadcrumb,
+  getNodeAtPath as getMathNodeAtPath,
+  mathNextSibling as stepMathNextSibling,
+  mathNodeToSpeech,
+  mathPrevSibling as stepMathPrevSibling,
+  mathStepOut as stepMathOut,
+  mathZoomIn as stepMathZoomIn,
+  parseMathExpression,
+  type MathNode,
+} from "@/core/document/mathAst";
 
-// Per-URL paragraph position is kept in sessionStorage — survives an
-// accidental refresh during a study session, but clears at tab close so
-// nothing is silently retained across sessions for privacy.
 const POSITION_KEY_PREFIX = "isvisible.reader.pos:";
 const API_READER_FETCH = "/api/reader/fetch";
 
-function readSavedPosition(url: string): number | null {
+export type ReaderNavigationUnit =
+  | "section"
+  | "heading"
+  | "paragraph"
+  | "list-item"
+  | "table-row"
+  | "table-cell"
+  | "code-line"
+  | "math"
+  | "block";
+
+export interface SavedReaderPosition {
+  blockIndex: number;
+  lineIndex?: number;
+  rowIndex?: number;
+  colIndex?: number;
+  updatedAt?: number;
+}
+
+function readSavedPosition(url: string): SavedReaderPosition | null {
   try {
     const raw = sessionStorage.getItem(POSITION_KEY_PREFIX + url);
-    if (raw == null) return null;
-    const n = Number.parseInt(raw, 10);
-    return Number.isFinite(n) && n >= 0 ? n : null;
+    if (!raw) return null;
+    if (/^\d+$/.test(raw)) {
+      const n = Number.parseInt(raw, 10);
+      return Number.isFinite(n) && n >= 0 ? { blockIndex: n } : null;
+    }
+    const parsed = JSON.parse(raw) as SavedReaderPosition;
+    if (typeof parsed?.blockIndex === "number" && parsed.blockIndex >= 0) {
+      return parsed;
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-function writeSavedPosition(url: string, index: number) {
+function writeSavedPosition(url: string, pos: SavedReaderPosition) {
   try {
-    sessionStorage.setItem(POSITION_KEY_PREFIX + url, String(index));
+    sessionStorage.setItem(POSITION_KEY_PREFIX + url, JSON.stringify(pos));
   } catch {
-    // Storage full or denied — silently skip. Position memory is a nicety,
-    // not a correctness requirement.
+    // Silently skip if storage quota exceeded or unavailable
   }
 }
 
-interface ReaderState {
+export interface ReaderHeading {
+  level: number;
+  text: string;
+  id: string;
+  blockIndex: number;
+}
+
+export interface ReaderState {
   url: string;
   title: string;
   htmlContent: string;
-  headings: Array<{ level: number; text: string; id: string }>;
+  document: AccessibleDocument | null;
+  headings: ReaderHeading[];
   chunks: string[];
-  currentChunk: number;
+  currentChunk: number; // Mirrors currentBlockIndex for backward compatibility
+  currentBlockIndex: number;
+  currentLineIndex: number;
+  currentRowIndex: number;
+  currentColIndex: number;
+  activeUnit: ReaderNavigationUnit;
+  verbosity: ReaderVerbosity;
+  codeSpeechMode: CodeSpeechMode;
   isReading: boolean;
   isPaused: boolean;
   isLoading: boolean;
   error: string | null;
-  // Sentence-by-sentence navigation. When on, playback advances one
-  // sentence at a time; progress shows paragraph + sentence position.
   sentenceMode: boolean;
   currentSentenceIndex: number;
+  mathPath: number[];
 }
 
 const initialState: ReaderState = {
   url: "",
   title: "",
   htmlContent: "",
+  document: null,
   headings: [],
   chunks: [],
   currentChunk: 0,
+  currentBlockIndex: 0,
+  currentLineIndex: 0,
+  currentRowIndex: 0,
+  currentColIndex: 0,
+  activeUnit: "block",
+  verbosity: "standard",
+  codeSpeechMode: "natural",
   isReading: false,
   isPaused: false,
   isLoading: false,
   error: null,
   sentenceMode: false,
   currentSentenceIndex: 0,
+  mathPath: [],
 };
+
+function getUnitForBlock(block?: AccessibleBlock): ReaderNavigationUnit {
+  if (!block) return "block";
+  switch (block.type) {
+    case "heading":
+      return "heading";
+    case "paragraph":
+      return "paragraph";
+    case "code":
+    case "terminal_output":
+      return "code-line";
+    case "table":
+      return "table-cell";
+    case "math":
+      return "math";
+    case "list":
+      return "list-item";
+    default:
+      return "block";
+  }
+}
 
 export function useReader() {
   const [state, setState] = useState<ReaderState>(initialState);
   const announce = useAnnounce();
+
   const readingRef = useRef(false);
-  const chunkIndexRef = useRef(0);
-  const chunksRef = useRef<string[]>([]);
-  // Mirrors state.sentenceMode / state.currentSentenceIndex for the
-  // recursive readCurrentChunk closure, same pattern as chunkIndexRef.
+  const blockIndexRef = useRef(0);
+  const lineIndexRef = useRef(0);
+  const rowIndexRef = useRef(0);
+  const colIndexRef = useRef(0);
+  const mathPathRef = useRef<number[]>([]);
+  const docRef = useRef<AccessibleDocument | null>(null);
+
   const sentenceModeRef = useRef(false);
   const sentenceIndexRef = useRef(0);
-  // Track the URL whose position is being saved. Preload payloads from
-  // other modules (AI Vision, etc.) don't have a URL — leave this empty
-  // so we don't write garbage keys to sessionStorage.
   const currentUrlRef = useRef<string>("");
+  const brailleWindowOffsetRef = useRef(0);
+  const brailleCursorOffsetRef = useRef(0);
 
-  // Persist position whenever the user moves through paragraphs, but only
-  // for real URL-loaded articles. The very first chunk also gets saved so
-  // a refresh mid-article doesn't jump back to the top.
-  const persistPosition = useCallback((index: number) => {
+  const verbosityRef = useRef<ReaderVerbosity>("standard");
+  verbosityRef.current = state.verbosity;
+
+  const codeSpeechModeRef = useRef<CodeSpeechMode>("natural");
+  codeSpeechModeRef.current = state.codeSpeechMode;
+
+  const persistPosition = useCallback((blockIdx: number, lineIdx = 0, rowIdx = 0, colIdx = 0) => {
     const url = currentUrlRef.current;
-    if (url) writeSavedPosition(url, index);
+    if (url) {
+      writeSavedPosition(url, {
+        blockIndex: blockIdx,
+        lineIndex: lineIdx,
+        rowIndex: rowIdx,
+        colIndex: colIdx,
+        updatedAt: Date.now(),
+      });
+    }
   }, []);
 
-  // Load a URL and extract content
-  const loadUrl = useCallback(
-    async (url: string) => {
-      setState((s) => ({ ...s, isLoading: true, error: null, url }));
-      announce("Loading article");
-      speechEngine.interrupt("Loading article. Please wait.");
-
-      try {
-        const html = await fetchArticleHtml(url);
-
-        const { title, content, textContent, headings } = cleanContent(html, url);
-        const chunks = splitIntoChunks(textContent);
-
-        // Resume from the saved paragraph if we've read this URL before.
-        // Clamp against the new chunk count in case the source page changed.
-        const saved = readSavedPosition(url);
-        const resumeIndex =
-          saved != null && saved < chunks.length ? saved : 0;
-
-        chunksRef.current = chunks;
-        chunkIndexRef.current = resumeIndex;
-        sentenceModeRef.current = false;
-        sentenceIndexRef.current = 0;
-        currentUrlRef.current = url;
-
-        setState((s) => ({
-          ...s,
-          title,
-          htmlContent: content,
-          headings,
-          chunks,
-          currentChunk: resumeIndex,
-          isLoading: false,
-          sentenceMode: false,
-          currentSentenceIndex: 0,
-        }));
-
-        announce(`Loaded: ${title}`);
-        if (resumeIndex > 0) {
-          announce(
-            `Resuming at paragraph ${resumeIndex + 1} of ${chunks.length}.`
-          );
-          speechEngine.interrupt(
-            `Article loaded. ${title}. Resuming at paragraph ${resumeIndex + 1} of ${chunks.length}. Tap play to continue, or restart to start over.`
-          );
-        } else {
-          speechEngine.interrupt(
-            `Article loaded. ${title}. ${chunks.length} sections. Say read or tap play to start.`
-          );
-        }
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : "Could not load the article. Check the URL and try again.";
-        setState((s) => ({ ...s, isLoading: false, error: msg }));
-        speechEngine.interrupt(msg);
-      }
-    },
-    [announce]
-  );
-
-  // Load content directly (for pasted HTML or offline cache)
-  const loadContent = useCallback(
-    (title: string, htmlContent: string) => {
-      const { content, textContent, headings } = cleanContent(htmlContent);
-      const chunks = splitIntoChunks(textContent);
-
-      chunksRef.current = chunks;
-      chunkIndexRef.current = 0;
-      sentenceModeRef.current = false;
-      sentenceIndexRef.current = 0;
-      // Preloaded content (AI Vision handoff, paste, etc.) is not URL-keyed,
-      // so disable position persistence for it.
-      currentUrlRef.current = "";
-
-      setState((s) => ({
-        ...s,
-        url: "",
-        title,
-        htmlContent: content,
-        headings,
-        chunks,
-        currentChunk: 0,
-        isLoading: false,
-        error: null,
-        sentenceMode: false,
-        currentSentenceIndex: 0,
-      }));
+  const syncChunksFromDoc = useCallback(
+    (doc: AccessibleDocument, verbosity: ReaderVerbosity, codeMode: CodeSpeechMode): string[] => {
+      if (doc.blocks.length === 0) return [];
+      return doc.blocks.map((b) =>
+        blockToSpokenText(b, { verbosity, codeSpeechMode: codeMode })
+      );
     },
     []
   );
 
-  // Read the current chunk and advance
+  // Read the current block or sentence and advance
   const readCurrentChunk = useCallback(() => {
-    const chunks = chunksRef.current;
-    const index = chunkIndexRef.current;
-
-    if (index >= chunks.length) {
+    const doc = docRef.current;
+    if (!doc || doc.blocks.length === 0) {
       readingRef.current = false;
       setState((s) => ({ ...s, isReading: false, isPaused: false }));
       speechEngine.interrupt("End of article.");
       return;
     }
 
-    const chunk = chunks[index]!;
-    setState((s) => ({ ...s, currentChunk: index }));
-    persistPosition(index);
+    const index = blockIndexRef.current;
+    if (index >= doc.blocks.length) {
+      readingRef.current = false;
+      setState((s) => ({ ...s, isReading: false, isPaused: false }));
+      speechEngine.interrupt("End of article.");
+      return;
+    }
 
-    // Sentence mode: speak the chunk one sentence at a time, advancing to
-    // the next chunk when the last sentence finishes. Paragraph position
-    // (and resume persistence) still tracks whole chunks.
-    if (sentenceModeRef.current) {
-      const sentences = splitIntoSentences(chunk);
+    const block = doc.blocks[index]!;
+    const spokenText = blockToSpokenText(block, {
+      verbosity: verbosityRef.current,
+      codeSpeechMode: codeSpeechModeRef.current,
+    });
+
+    setState((s) => ({
+      ...s,
+      currentBlockIndex: index,
+      currentChunk: index,
+      activeUnit: getUnitForBlock(block),
+    }));
+    persistPosition(index, lineIndexRef.current, rowIndexRef.current, colIndexRef.current);
+
+    // Sentence mode: only applicable for paragraph blocks
+    if (sentenceModeRef.current && block.type === "paragraph") {
+      const sentences = splitIntoSentences(block.text);
       if (sentences.length === 0) {
-        chunkIndexRef.current = index + 1;
+        blockIndexRef.current = index + 1;
         sentenceIndexRef.current = 0;
         readCurrentChunk();
         return;
@@ -216,7 +260,7 @@ export function useReader() {
 
       const speakSentenceAt = (sentenceIdx: number) => {
         if (sentenceIdx >= sentences.length) {
-          chunkIndexRef.current = index + 1;
+          blockIndexRef.current = index + 1;
           sentenceIndexRef.current = 0;
           setState((s) => ({ ...s, currentSentenceIndex: 0 }));
           readCurrentChunk();
@@ -243,15 +287,16 @@ export function useReader() {
       return;
     }
 
-    speechEngine.speak(chunk, {
+    speechEngine.speak(spokenText, {
       onEnd: () => {
         if (!readingRef.current) return;
-        chunkIndexRef.current++;
+        blockIndexRef.current++;
+        lineIndexRef.current = 0;
+        rowIndexRef.current = 0;
+        colIndexRef.current = 0;
+        mathPathRef.current = [];
         readCurrentChunk();
       },
-      // A real synthesis failure (not a user cancel — the engine filters
-      // those out) must not leave the reader in a phantom "reading" state.
-      // Stop cleanly and tell the user, rather than hanging silently.
       onError: () => {
         if (!readingRef.current) return;
         readingRef.current = false;
@@ -262,9 +307,10 @@ export function useReader() {
     });
   }, [announce, persistPosition]);
 
-  // Start/resume reading
+  // Start / resume reading
   const play = useCallback(() => {
-    if (chunksRef.current.length === 0) {
+    const doc = docRef.current;
+    if (!doc || doc.blocks.length === 0) {
       speechEngine.interrupt("No article loaded. Enter a URL first.");
       return;
     }
@@ -272,9 +318,7 @@ export function useReader() {
     if (!detectSpeechSynthesis().available) {
       readingRef.current = false;
       setState((s) => ({ ...s, isReading: false, isPaused: true }));
-      announce(
-        "Speech is not available in this browser. Use the paragraph buttons to move through the article."
-      );
+      announce("Speech is not available in this browser. Use navigation buttons to move through the article.");
       return;
     }
 
@@ -291,7 +335,6 @@ export function useReader() {
     announce("Paused");
   }, [announce]);
 
-  // Toggle play/pause
   const togglePlayPause = useCallback(() => {
     if (readingRef.current) {
       pause();
@@ -300,61 +343,696 @@ export function useReader() {
     }
   }, [play, pause]);
 
-  // Skip to next chunk
-  const nextChunk = useCallback(() => {
-    if (chunkIndexRef.current < chunksRef.current.length - 1) {
-      chunkIndexRef.current++;
+  // Load a canonical AccessibleDocument directly
+  const loadDocument = useCallback(
+    (
+      doc: AccessibleDocument,
+      sourceUrl = "",
+      initialPosition?: {
+        blockIndex?: number;
+        sentenceIndex?: number;
+        lineIndex?: number;
+        rowIndex?: number;
+        colIndex?: number;
+      }
+    ) => {
+      const startTime = performance.now();
+      const chunks = syncChunksFromDoc(doc, verbosityRef.current, codeSpeechModeRef.current);
+
+      const headings: ReaderHeading[] = [];
+      doc.blocks.forEach((b, idx) => {
+        if (b.type === "heading") {
+          headings.push({
+            level: b.structure?.level ?? 1,
+            text: b.text,
+            id: b.id,
+            blockIndex: idx,
+          });
+        }
+      });
+
+      const saved = initialPosition ?? (sourceUrl ? readSavedPosition(sourceUrl) : null);
+      const rawBlockIndex = saved?.blockIndex ?? 0;
+      const resumeIndex =
+        rawBlockIndex >= 0 && rawBlockIndex < doc.blocks.length ? rawBlockIndex : 0;
+      const resumeLine = saved?.lineIndex ?? 0;
+      const resumeRow = saved?.rowIndex ?? 0;
+      const resumeCol = saved?.colIndex ?? 0;
+      const resumeSentence =
+        typeof initialPosition?.sentenceIndex === "number" && initialPosition.sentenceIndex >= 0
+          ? initialPosition.sentenceIndex
+          : 0;
+
+      docRef.current = doc;
+      blockIndexRef.current = resumeIndex;
+      lineIndexRef.current = resumeLine;
+      rowIndexRef.current = resumeRow;
+      colIndexRef.current = resumeCol;
+      mathPathRef.current = [];
+      sentenceModeRef.current = resumeSentence > 0;
+      sentenceIndexRef.current = resumeSentence;
+      currentUrlRef.current = sourceUrl;
+
+      const activeUnit = getUnitForBlock(doc.blocks[resumeIndex]);
+
+      setState((s) => ({
+        ...s,
+        url: sourceUrl,
+        title: doc.metadata.title || "Untitled Document",
+        htmlContent: "",
+        document: doc,
+        headings,
+        chunks,
+        currentChunk: resumeIndex,
+        currentBlockIndex: resumeIndex,
+        currentLineIndex: resumeLine,
+        currentRowIndex: resumeRow,
+        currentColIndex: resumeCol,
+        mathPath: [],
+        activeUnit,
+        isLoading: false,
+        error: null,
+        sentenceMode: resumeSentence > 0,
+        currentSentenceIndex: resumeSentence,
+      }));
+
+      // Telemetry
+      const typeCounts: Record<string, number> = {};
+      doc.blocks.forEach((b) => {
+        typeCounts[b.type] = (typeCounts[b.type] ?? 0) + 1;
+      });
+      recordReaderTelemetry({
+        event_type: "parse",
+        source_type: doc.metadata.sourceType === "vision" ? "vision" : sourceUrl ? "url" : "preload",
+        total_blocks: doc.blocks.length,
+        block_type_counts: typeCounts,
+        duration_ms: performance.now() - startTime,
+      });
+
+      const titleLabel = doc.metadata.title || "Document";
+      announce(`Loaded: ${titleLabel}. ${doc.blocks.length} accessible blocks.`);
+      if (resumeIndex > 0) {
+        speechEngine.interrupt(`Loaded ${titleLabel}. Resuming at section ${resumeIndex + 1} of ${doc.blocks.length}.`);
+      } else {
+        speechEngine.interrupt(`Loaded ${titleLabel}. ${doc.blocks.length} sections. Tap play or space to read.`);
+      }
+    },
+    [announce, syncChunksFromDoc]
+  );
+
+  // Load URL
+  const loadUrl = useCallback(
+    async (url: string) => {
+      setState((s) => ({ ...s, isLoading: true, error: null, url }));
+      announce("Loading article");
+      speechEngine.interrupt("Loading article. Please wait.");
+
+      try {
+        const html = await fetchArticleHtml(url);
+        const { title, content, headings: rawHeadings, document: doc } = cleanContent(html, url);
+
+        const chunks = syncChunksFromDoc(doc, verbosityRef.current, codeSpeechModeRef.current);
+        const headings: ReaderHeading[] = [];
+        doc.blocks.forEach((b, idx) => {
+          if (b.type === "heading") {
+            headings.push({
+              level: b.structure?.level ?? 1,
+              text: b.text,
+              id: b.id,
+              blockIndex: idx,
+            });
+          }
+        });
+
+        const saved = readSavedPosition(url);
+        const resumeIndex = saved != null && saved.blockIndex < doc.blocks.length ? saved.blockIndex : 0;
+        const resumeLine = saved?.lineIndex ?? 0;
+        const resumeRow = saved?.rowIndex ?? 0;
+        const resumeCol = saved?.colIndex ?? 0;
+
+        docRef.current = doc;
+        blockIndexRef.current = resumeIndex;
+        lineIndexRef.current = resumeLine;
+        rowIndexRef.current = resumeRow;
+        colIndexRef.current = resumeCol;
+        mathPathRef.current = [];
+        sentenceModeRef.current = false;
+        sentenceIndexRef.current = 0;
+        currentUrlRef.current = url;
+
+        const activeUnit = getUnitForBlock(doc.blocks[resumeIndex]);
+
+        setState((s) => ({
+          ...s,
+          title,
+          htmlContent: content,
+          document: doc,
+          headings: headings.length > 0 ? headings : rawHeadings.map((h, i) => ({ ...h, blockIndex: i })),
+          chunks,
+          currentChunk: resumeIndex,
+          currentBlockIndex: resumeIndex,
+          currentLineIndex: resumeLine,
+          currentRowIndex: resumeRow,
+          currentColIndex: resumeCol,
+          mathPath: [],
+          activeUnit,
+          isLoading: false,
+          error: null,
+          sentenceMode: false,
+          currentSentenceIndex: 0,
+        }));
+
+        announce(`Loaded: ${title}`);
+        if (resumeIndex > 0) {
+          announce(`Resuming at section ${resumeIndex + 1} of ${doc.blocks.length}.`);
+          speechEngine.interrupt(`Article loaded. ${title}. Resuming at section ${resumeIndex + 1} of ${doc.blocks.length}. Tap play to continue.`);
+        } else {
+          speechEngine.interrupt(`Article loaded. ${title}. ${doc.blocks.length} sections. Say read or tap play to start.`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not load the article. Check the URL and try again.";
+        setState((s) => ({ ...s, isLoading: false, error: msg }));
+        speechEngine.interrupt(msg);
+      }
+    },
+    [announce, syncChunksFromDoc]
+  );
+
+  // Load raw content / HTML or markdown
+  const loadContent = useCallback(
+    (title: string, htmlContent: string, explicitDoc?: AccessibleDocument) => {
+      const doc =
+        explicitDoc ??
+        (htmlContent.includes("<") && htmlContent.includes(">")
+          ? createDocumentFromHtml(htmlContent, { title, sourceType: "reader" })
+          : createDocumentFromText(htmlContent, { title, sourceType: "clipboard" }));
+
+      const { content, headings: rawHeadings } = cleanContent(htmlContent);
+      const chunks = syncChunksFromDoc(doc, verbosityRef.current, codeSpeechModeRef.current);
+
+      const headings: ReaderHeading[] = [];
+      doc.blocks.forEach((b, idx) => {
+        if (b.type === "heading") {
+          headings.push({
+            level: b.structure?.level ?? 1,
+            text: b.text,
+            id: b.id,
+            blockIndex: idx,
+          });
+        }
+      });
+
+      docRef.current = doc;
+      blockIndexRef.current = 0;
+      lineIndexRef.current = 0;
+      rowIndexRef.current = 0;
+      colIndexRef.current = 0;
+      mathPathRef.current = [];
+      sentenceModeRef.current = false;
+      sentenceIndexRef.current = 0;
+      currentUrlRef.current = "";
+
+      setState((s) => ({
+        ...s,
+        url: "",
+        title,
+        htmlContent: content || htmlContent,
+        document: doc,
+        headings: headings.length > 0 ? headings : rawHeadings.map((h, i) => ({ ...h, blockIndex: i })),
+        chunks,
+        currentChunk: 0,
+        currentBlockIndex: 0,
+        currentLineIndex: 0,
+        currentRowIndex: 0,
+        currentColIndex: 0,
+        mathPath: [],
+        activeUnit: getUnitForBlock(doc.blocks[0]),
+        isLoading: false,
+        error: null,
+        sentenceMode: false,
+        currentSentenceIndex: 0,
+      }));
+    },
+    [syncChunksFromDoc]
+  );
+
+  // Skip to next block
+  const nextBlock = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    if (blockIndexRef.current < doc.blocks.length - 1) {
+      blockIndexRef.current++;
+      lineIndexRef.current = 0;
+      rowIndexRef.current = 0;
+      colIndexRef.current = 0;
+      mathPathRef.current = [];
+      sentenceIndexRef.current = 0;
+
+      speechEngine.stop();
+      readingRef.current = false;
+
+      const idx = blockIndexRef.current;
+      const block = doc.blocks[idx]!;
+      const unit = getUnitForBlock(block);
+
+      setState((s) => ({
+        ...s,
+        currentBlockIndex: idx,
+        currentChunk: idx,
+        currentLineIndex: 0,
+        currentRowIndex: 0,
+        currentColIndex: 0,
+        currentSentenceIndex: 0,
+        mathPath: [],
+        activeUnit: unit,
+        isReading: false,
+        isPaused: true,
+      }));
+      persistPosition(idx, 0, 0, 0);
+
+      const spoken = blockToSpokenText(block, {
+        verbosity: verbosityRef.current,
+        codeSpeechMode: codeSpeechModeRef.current,
+      });
+      speechEngine.interrupt(spoken);
+    }
+  }, [persistPosition]);
+
+  // Skip to previous block
+  const prevBlock = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    if (blockIndexRef.current > 0) {
+      blockIndexRef.current--;
+      lineIndexRef.current = 0;
+      rowIndexRef.current = 0;
+      colIndexRef.current = 0;
+      mathPathRef.current = [];
+      sentenceIndexRef.current = 0;
+
+      speechEngine.stop();
+      readingRef.current = false;
+
+      const idx = blockIndexRef.current;
+      const block = doc.blocks[idx]!;
+      const unit = getUnitForBlock(block);
+
+      setState((s) => ({
+        ...s,
+        currentBlockIndex: idx,
+        currentChunk: idx,
+        currentLineIndex: 0,
+        currentRowIndex: 0,
+        currentColIndex: 0,
+        currentSentenceIndex: 0,
+        mathPath: [],
+        activeUnit: unit,
+        isReading: false,
+        isPaused: true,
+      }));
+      persistPosition(idx, 0, 0, 0);
+
+      const spoken = blockToSpokenText(block, {
+        verbosity: verbosityRef.current,
+        codeSpeechMode: codeSpeechModeRef.current,
+      });
+      speechEngine.interrupt(spoken);
+    }
+  }, [persistPosition]);
+
+  // Heading navigation
+  const nextHeading = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const current = blockIndexRef.current;
+    const nextIdx = doc.blocks.findIndex((b, idx) => idx > current && b.type === "heading");
+    if (nextIdx !== -1) {
+      blockIndexRef.current = nextIdx;
+      lineIndexRef.current = 0;
+      mathPathRef.current = [];
+      sentenceIndexRef.current = 0;
+      speechEngine.stop();
+      readingRef.current = false;
+      const block = doc.blocks[nextIdx]!;
+      setState((s) => ({
+        ...s,
+        currentBlockIndex: nextIdx,
+        currentChunk: nextIdx,
+        mathPath: [],
+        activeUnit: "heading",
+        isReading: false,
+        isPaused: true,
+      }));
+      persistPosition(nextIdx);
+      const spoken = blockToSpokenText(block, { verbosity: verbosityRef.current });
+      announce(spoken);
+      speechEngine.interrupt(spoken);
+    } else {
+      announce("No next heading.");
+      speechEngine.interrupt("No next heading.");
+    }
+  }, [announce, persistPosition]);
+
+  const prevHeading = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const current = blockIndexRef.current;
+    let prevIdx = -1;
+    for (let i = current - 1; i >= 0; i--) {
+      if (doc.blocks[i]?.type === "heading") {
+        prevIdx = i;
+        break;
+      }
+    }
+    if (prevIdx !== -1) {
+      blockIndexRef.current = prevIdx;
+      lineIndexRef.current = 0;
+      mathPathRef.current = [];
+      sentenceIndexRef.current = 0;
+      speechEngine.stop();
+      readingRef.current = false;
+      const block = doc.blocks[prevIdx]!;
+      setState((s) => ({
+        ...s,
+        currentBlockIndex: prevIdx,
+        currentChunk: prevIdx,
+        mathPath: [],
+        activeUnit: "heading",
+        isReading: false,
+        isPaused: true,
+      }));
+      persistPosition(prevIdx);
+      const spoken = blockToSpokenText(block, { verbosity: verbosityRef.current });
+      announce(spoken);
+      speechEngine.interrupt(spoken);
+    } else {
+      announce("No previous heading.");
+      speechEngine.interrupt("No previous heading.");
+    }
+  }, [announce, persistPosition]);
+
+  const jumpToHeading = useCallback(
+    (headingIndex: number) => {
+      const heading = state.headings[headingIndex];
+      if (!heading) return;
+      blockIndexRef.current = heading.blockIndex;
+      lineIndexRef.current = 0;
+      mathPathRef.current = [];
       sentenceIndexRef.current = 0;
       speechEngine.stop();
       readingRef.current = false;
       setState((s) => ({
         ...s,
-        currentChunk: chunkIndexRef.current,
-        currentSentenceIndex: 0,
+        currentBlockIndex: heading.blockIndex,
+        currentChunk: heading.blockIndex,
+        mathPath: [],
+        activeUnit: "heading",
         isReading: false,
         isPaused: true,
       }));
-      persistPosition(chunkIndexRef.current);
-      const chunk = chunksRef.current[chunkIndexRef.current]!;
-      speechEngine.interrupt(chunk);
-    }
-  }, [persistPosition]);
+      persistPosition(heading.blockIndex);
+      speechEngine.interrupt(heading.text);
+    },
+    [state.headings, persistPosition]
+  );
 
-  // Skip to previous chunk
-  const prevChunk = useCallback(() => {
-    if (chunkIndexRef.current > 0) {
-      chunkIndexRef.current--;
+  const selectBlock = useCallback(
+    (blockIndex: number) => {
+      const doc = docRef.current;
+      if (!doc || blockIndex < 0 || blockIndex >= doc.blocks.length) return;
+      blockIndexRef.current = blockIndex;
+      lineIndexRef.current = 0;
+      rowIndexRef.current = 0;
+      colIndexRef.current = 0;
+      mathPathRef.current = [];
       sentenceIndexRef.current = 0;
       speechEngine.stop();
       readingRef.current = false;
+      const block = doc.blocks[blockIndex]!;
+      const unit = getUnitForBlock(block);
       setState((s) => ({
         ...s,
-        currentChunk: chunkIndexRef.current,
-        currentSentenceIndex: 0,
+        currentBlockIndex: blockIndex,
+        currentChunk: blockIndex,
+        currentLineIndex: 0,
+        currentRowIndex: 0,
+        currentColIndex: 0,
+        mathPath: [],
+        activeUnit: unit,
         isReading: false,
         isPaused: true,
       }));
-      persistPosition(chunkIndexRef.current);
-      const chunk = chunksRef.current[chunkIndexRef.current]!;
-      speechEngine.interrupt(chunk);
-    }
-  }, [persistPosition]);
+      persistPosition(blockIndex, 0, 0, 0);
+      const spoken = blockToSpokenText(block, {
+        verbosity: verbosityRef.current,
+        codeSpeechMode: codeSpeechModeRef.current,
+      });
+      announce(spoken);
+      speechEngine.interrupt(spoken);
+    },
+    [announce, persistPosition]
+  );
 
-  // Re-read the current paragraph without advancing — different from
-  // pause+play, which would re-start the chunk only if speech had ended,
-  // and useless if the user just wants to hear it again from the top.
-  const repeatChunk = useCallback(() => {
-    const chunks = chunksRef.current;
-    const index = chunkIndexRef.current;
-    if (index < 0 || index >= chunks.length) return;
+  // Code line navigation
+  const nextLine = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const block = doc.blocks[blockIndexRef.current];
+    if (block && (block.type === "code" || block.type === "terminal_output")) {
+      const lines = block.structure?.codeLines ?? [];
+      if (lineIndexRef.current < lines.length - 1) {
+        lineIndexRef.current++;
+        speechEngine.stop();
+        readingRef.current = false;
+        const line = lines[lineIndexRef.current]!;
+        setState((s) => ({
+          ...s,
+          currentLineIndex: lineIndexRef.current,
+          activeUnit: "code-line",
+          isReading: false,
+          isPaused: true,
+        }));
+        persistPosition(blockIndexRef.current, lineIndexRef.current);
+        const spoken = formatSpokenCodeLine(line, codeSpeechModeRef.current, verbosityRef.current);
+        announce(spoken);
+        speechEngine.interrupt(spoken);
+      } else {
+        announce("End of code block.");
+      }
+    }
+  }, [announce, persistPosition]);
+
+  const prevLine = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const block = doc.blocks[blockIndexRef.current];
+    if (block && (block.type === "code" || block.type === "terminal_output")) {
+      const lines = block.structure?.codeLines ?? [];
+      if (lineIndexRef.current > 0) {
+        lineIndexRef.current--;
+        speechEngine.stop();
+        readingRef.current = false;
+        const line = lines[lineIndexRef.current]!;
+        setState((s) => ({
+          ...s,
+          currentLineIndex: lineIndexRef.current,
+          activeUnit: "code-line",
+          isReading: false,
+          isPaused: true,
+        }));
+        persistPosition(blockIndexRef.current, lineIndexRef.current);
+        const spoken = formatSpokenCodeLine(line, codeSpeechModeRef.current, verbosityRef.current);
+        announce(spoken);
+        speechEngine.interrupt(spoken);
+      } else {
+        announce("Top of code block.");
+      }
+    }
+  }, [announce, persistPosition]);
+
+  // Table navigation
+  const nextCell = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const block = doc.blocks[blockIndexRef.current];
+    if (block && block.type === "table") {
+      const cells = block.structure?.cells ?? [];
+      const totalRows = cells.length;
+      const totalCols = cells[0]?.length ?? 0;
+      if (totalRows === 0 || totalCols === 0) return;
+
+      let r = rowIndexRef.current;
+      let c = colIndexRef.current + 1;
+      if (c >= totalCols) {
+        if (r < totalRows - 1) {
+          r++;
+          c = 0;
+        } else {
+          announce("End of table.");
+          return;
+        }
+      }
+
+      rowIndexRef.current = r;
+      colIndexRef.current = c;
+      speechEngine.stop();
+      readingRef.current = false;
+      const cell = cells[r]![c]!;
+
+      setState((s) => ({
+        ...s,
+        currentRowIndex: r,
+        currentColIndex: c,
+        activeUnit: "table-cell",
+        isReading: false,
+        isPaused: true,
+      }));
+      persistPosition(blockIndexRef.current, 0, r, c);
+      const spoken = formatSpokenTableCell(cell, totalRows, totalCols, verbosityRef.current);
+      announce(spoken);
+      speechEngine.interrupt(spoken);
+    }
+  }, [announce, persistPosition]);
+
+  const prevCell = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const block = doc.blocks[blockIndexRef.current];
+    if (block && block.type === "table") {
+      const cells = block.structure?.cells ?? [];
+      const totalRows = cells.length;
+      const totalCols = cells[0]?.length ?? 0;
+      if (totalRows === 0 || totalCols === 0) return;
+
+      let r = rowIndexRef.current;
+      let c = colIndexRef.current - 1;
+      if (c < 0) {
+        if (r > 0) {
+          r--;
+          c = totalCols - 1;
+        } else {
+          announce("Top of table.");
+          return;
+        }
+      }
+
+      rowIndexRef.current = r;
+      colIndexRef.current = c;
+      speechEngine.stop();
+      readingRef.current = false;
+      const cell = cells[r]![c]!;
+
+      setState((s) => ({
+        ...s,
+        currentRowIndex: r,
+        currentColIndex: c,
+        activeUnit: "table-cell",
+        isReading: false,
+        isPaused: true,
+      }));
+      persistPosition(blockIndexRef.current, 0, r, c);
+      const spoken = formatSpokenTableCell(cell, totalRows, totalCols, verbosityRef.current);
+      announce(spoken);
+      speechEngine.interrupt(spoken);
+    }
+  }, [announce, persistPosition]);
+
+  const nextRow = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const block = doc.blocks[blockIndexRef.current];
+    if (block && block.type === "table") {
+      const cells = block.structure?.cells ?? [];
+      const totalRows = cells.length;
+      const totalCols = cells[0]?.length ?? 0;
+      if (rowIndexRef.current < totalRows - 1) {
+        rowIndexRef.current++;
+        speechEngine.stop();
+        readingRef.current = false;
+        const cell = cells[rowIndexRef.current]![colIndexRef.current]!;
+        setState((s) => ({
+          ...s,
+          currentRowIndex: rowIndexRef.current,
+          activeUnit: "table-row",
+          isReading: false,
+          isPaused: true,
+        }));
+        persistPosition(blockIndexRef.current, 0, rowIndexRef.current, colIndexRef.current);
+        const spoken = formatSpokenTableCell(cell, totalRows, totalCols, verbosityRef.current);
+        announce(spoken);
+        speechEngine.interrupt(spoken);
+      } else {
+        announce("Last row of table.");
+      }
+    }
+  }, [announce, persistPosition]);
+
+  const prevRow = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const block = doc.blocks[blockIndexRef.current];
+    if (block && block.type === "table") {
+      const cells = block.structure?.cells ?? [];
+      const totalRows = cells.length;
+      const totalCols = cells[0]?.length ?? 0;
+      if (rowIndexRef.current > 0) {
+        rowIndexRef.current--;
+        speechEngine.stop();
+        readingRef.current = false;
+        const cell = cells[rowIndexRef.current]![colIndexRef.current]!;
+        setState((s) => ({
+          ...s,
+          currentRowIndex: rowIndexRef.current,
+          activeUnit: "table-row",
+          isReading: false,
+          isPaused: true,
+        }));
+        persistPosition(blockIndexRef.current, 0, rowIndexRef.current, colIndexRef.current);
+        const spoken = formatSpokenTableCell(cell, totalRows, totalCols, verbosityRef.current);
+        announce(spoken);
+        speechEngine.interrupt(spoken);
+      } else {
+        announce("First row of table.");
+      }
+    }
+  }, [announce, persistPosition]);
+
+  // Repeat currently focused item
+  const repeatCurrent = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const block = doc.blocks[blockIndexRef.current];
+    if (!block) return;
+
     speechEngine.stop();
     readingRef.current = false;
     setState((s) => ({ ...s, isReading: false, isPaused: true }));
-    speechEngine.interrupt(chunks[index]!);
-  }, []);
 
-  // Wipe the saved position for the current URL and rewind to the top.
-  // Lets the user explicitly choose to start over when resume isn't wanted.
+    if (state.activeUnit === "code-line" && (block.type === "code" || block.type === "terminal_output")) {
+      const lines = block.structure?.codeLines ?? [];
+      const line = lines[lineIndexRef.current];
+      if (line) {
+        speechEngine.interrupt(formatSpokenCodeLine(line, codeSpeechModeRef.current, verbosityRef.current));
+        return;
+      }
+    }
+
+    if (state.activeUnit === "table-cell" && block.type === "table") {
+      const cells = block.structure?.cells ?? [];
+      const cell = cells[rowIndexRef.current]?.[colIndexRef.current];
+      if (cell) {
+        speechEngine.interrupt(formatSpokenTableCell(cell, cells.length, cells[0]?.length ?? 0, verbosityRef.current));
+        return;
+      }
+    }
+
+    speechEngine.interrupt(blockToSpokenText(block, {
+      verbosity: verbosityRef.current,
+      codeSpeechMode: codeSpeechModeRef.current,
+    }));
+  }, [state.activeUnit]);
+
+  // Restart article
   const restart = useCallback(() => {
     const url = currentUrlRef.current;
     if (url) {
@@ -364,13 +1042,23 @@ export function useReader() {
         // ignore
       }
     }
-    chunkIndexRef.current = 0;
+    blockIndexRef.current = 0;
+    lineIndexRef.current = 0;
+    rowIndexRef.current = 0;
+    colIndexRef.current = 0;
+    mathPathRef.current = [];
     sentenceIndexRef.current = 0;
+
     speechEngine.stop();
     readingRef.current = false;
     setState((s) => ({
       ...s,
       currentChunk: 0,
+      currentBlockIndex: 0,
+      currentLineIndex: 0,
+      currentRowIndex: 0,
+      currentColIndex: 0,
+      mathPath: [],
       currentSentenceIndex: 0,
       isReading: false,
       isPaused: true,
@@ -378,137 +1066,213 @@ export function useReader() {
     speechEngine.interrupt("Restarted from the top.");
   }, []);
 
-  // Jump to a specific heading
-  const jumpToHeading = useCallback(
-    (headingIndex: number) => {
-      const heading = state.headings[headingIndex];
-      if (!heading) return;
-
-      // Find the chunk that contains this heading text
-      const chunkIdx = chunksRef.current.findIndex((c) =>
-        c.includes(heading.text)
-      );
-      if (chunkIdx >= 0) {
-        chunkIndexRef.current = chunkIdx;
-        sentenceIndexRef.current = 0;
-        speechEngine.stop();
-        readingRef.current = false;
-        setState((s) => ({
-          ...s,
-          currentChunk: chunkIdx,
-          currentSentenceIndex: 0,
-          isReading: false,
-          isPaused: true,
-        }));
-        persistPosition(chunkIdx);
-        speechEngine.interrupt(`${heading.text}`);
-      }
+  // Settings: verbosity and code speech mode
+  const setVerbosity = useCallback(
+    (level: ReaderVerbosity) => {
+      verbosityRef.current = level;
+      setState((s) => ({
+        ...s,
+        verbosity: level,
+        chunks: s.document ? syncChunksFromDoc(s.document, level, s.codeSpeechMode) : s.chunks,
+      }));
+      announce(`Verbosity set to ${level}`);
     },
-    [state.headings, persistPosition]
+    [announce, syncChunksFromDoc]
   );
 
-  // Advance one sentence. Falls through to the first sentence of the next
-  // paragraph at a paragraph boundary; announces at end of article.
-  // Mirrors nextChunk's stop-and-preview behavior (reading pauses, the
-  // sentence is spoken immediately).
+  const setCodeSpeechMode = useCallback(
+    (mode: CodeSpeechMode) => {
+      codeSpeechModeRef.current = mode;
+      setState((s) => ({
+        ...s,
+        codeSpeechMode: mode,
+        chunks: s.document ? syncChunksFromDoc(s.document, s.verbosity, mode) : s.chunks,
+      }));
+      announce(`Code speech set to ${mode}`);
+    },
+    [announce, syncChunksFromDoc]
+  );
+
+  // Sentence navigation
   const nextSentence = useCallback(() => {
-    const chunks = chunksRef.current;
-    if (chunks.length === 0) {
-      speechEngine.interrupt("No article loaded. Enter a URL first.");
-      return;
-    }
+    const doc = docRef.current;
+    if (!doc || doc.blocks.length === 0) return;
 
     sentenceModeRef.current = true;
-
-    let chunkIdx = chunkIndexRef.current;
+    let blockIdx = blockIndexRef.current;
     let sentIdx = sentenceIndexRef.current + 1;
-    const currentSentences = splitIntoSentences(chunks[chunkIdx] ?? "");
+    const block = doc.blocks[blockIdx]!;
+    const currentSentences = splitIntoSentences(block.text);
+
     if (sentIdx >= currentSentences.length) {
-      if (chunkIdx >= chunks.length - 1) {
+      if (blockIdx >= doc.blocks.length - 1) {
         setState((s) => ({ ...s, sentenceMode: true }));
         speechEngine.interrupt("End of article.");
         return;
       }
-      chunkIdx++;
+      blockIdx++;
       sentIdx = 0;
     }
 
-    chunkIndexRef.current = chunkIdx;
+    blockIndexRef.current = blockIdx;
     sentenceIndexRef.current = sentIdx;
     speechEngine.stop();
     readingRef.current = false;
     setState((s) => ({
       ...s,
-      currentChunk: chunkIdx,
+      currentBlockIndex: blockIdx,
+      currentChunk: blockIdx,
       currentSentenceIndex: sentIdx,
       sentenceMode: true,
       isReading: false,
       isPaused: true,
     }));
-    persistPosition(chunkIdx);
-    const sentences = splitIntoSentences(chunks[chunkIdx] ?? "");
-    speechEngine.interrupt(sentences[sentIdx] ?? chunks[chunkIdx] ?? "");
+    persistPosition(blockIdx);
+    const sentences = splitIntoSentences(doc.blocks[blockIdx]?.text ?? "");
+    speechEngine.interrupt(sentences[sentIdx] ?? doc.blocks[blockIdx]?.text ?? "");
   }, [persistPosition]);
 
-  // Step back one sentence. At the start of a paragraph, lands on the last
-  // sentence of the previous paragraph; announces at the very beginning.
   const prevSentence = useCallback(() => {
-    const chunks = chunksRef.current;
-    if (chunks.length === 0) {
-      speechEngine.interrupt("No article loaded. Enter a URL first.");
-      return;
-    }
+    const doc = docRef.current;
+    if (!doc || doc.blocks.length === 0) return;
 
     sentenceModeRef.current = true;
-
-    let chunkIdx = chunkIndexRef.current;
+    let blockIdx = blockIndexRef.current;
     let sentIdx = sentenceIndexRef.current - 1;
+
     if (sentIdx < 0) {
-      if (chunkIdx <= 0) {
+      if (blockIdx <= 0) {
         sentenceIndexRef.current = 0;
-        setState((s) => ({
-          ...s,
-          sentenceMode: true,
-          currentSentenceIndex: 0,
-        }));
+        setState((s) => ({ ...s, sentenceMode: true, currentSentenceIndex: 0 }));
         speechEngine.interrupt("Start of article.");
         return;
       }
-      chunkIdx--;
-      sentIdx = Math.max(0, splitIntoSentences(chunks[chunkIdx] ?? "").length - 1);
+      blockIdx--;
+      sentIdx = Math.max(0, splitIntoSentences(doc.blocks[blockIdx]?.text ?? "").length - 1);
     }
 
-    chunkIndexRef.current = chunkIdx;
+    blockIndexRef.current = blockIdx;
     sentenceIndexRef.current = sentIdx;
     speechEngine.stop();
     readingRef.current = false;
     setState((s) => ({
       ...s,
-      currentChunk: chunkIdx,
+      currentBlockIndex: blockIdx,
+      currentChunk: blockIdx,
       currentSentenceIndex: sentIdx,
       sentenceMode: true,
       isReading: false,
       isPaused: true,
     }));
-    persistPosition(chunkIdx);
-    const sentences = splitIntoSentences(chunks[chunkIdx] ?? "");
-    speechEngine.interrupt(sentences[sentIdx] ?? chunks[chunkIdx] ?? "");
+    persistPosition(blockIdx);
+    const sentences = splitIntoSentences(doc.blocks[blockIdx]?.text ?? "");
+    speechEngine.interrupt(sentences[sentIdx] ?? doc.blocks[blockIdx]?.text ?? "");
   }, [persistPosition]);
 
-  // Toggle between paragraph- and sentence-granular playback. Resets the
-  // in-paragraph position so play always restarts the current paragraph
-  // cleanly after a mode switch.
   const toggleSentenceMode = useCallback(() => {
     const next = !sentenceModeRef.current;
     sentenceModeRef.current = next;
     sentenceIndexRef.current = 0;
     setState((s) => ({ ...s, sentenceMode: next, currentSentenceIndex: 0 }));
     announce(
-      next
-        ? "Sentence navigation on. Reading moves sentence by sentence."
-        : "Paragraph navigation restored."
+      next ? "Sentence navigation on. Reading moves sentence by sentence." : "Section navigation restored."
     );
   }, [announce]);
+
+  // Bidirectional Braille Input: handle pan_left/pan_right/prev_block/next_block/route_cursor
+  useEffect(() => {
+    return bridgeClient.onInput((ev) => {
+      const doc = docRef.current;
+      if (!doc || doc.blocks.length === 0) return;
+
+      const bridgeStore = useBridgeStore.getState();
+      const cellWidth = bridgeStore.capabilities?.cellCount || 40;
+      const { nextState, activeTextWindow, blockChanged } = applyBrailleInputEvent({
+        event: ev,
+        blocks: doc.blocks,
+        state: {
+          blockIndex: blockIndexRef.current,
+          windowOffset: brailleWindowOffsetRef.current,
+          cellWidth,
+          cursorOffset: brailleCursorOffsetRef.current,
+        },
+      });
+
+      brailleWindowOffsetRef.current = nextState.windowOffset;
+      brailleCursorOffsetRef.current = nextState.cursorOffset;
+
+      if (blockChanged) {
+        blockIndexRef.current = nextState.blockIndex;
+        lineIndexRef.current = 0;
+        rowIndexRef.current = 0;
+        colIndexRef.current = 0;
+        mathPathRef.current = [];
+        sentenceIndexRef.current = 0;
+        speechEngine.stop();
+        readingRef.current = false;
+
+        const block = doc.blocks[nextState.blockIndex];
+        const unit = getUnitForBlock(block);
+        setState((s) => ({
+          ...s,
+          currentBlockIndex: nextState.blockIndex,
+          currentChunk: nextState.blockIndex,
+          currentLineIndex: 0,
+          currentRowIndex: 0,
+          currentColIndex: 0,
+          mathPath: [],
+          activeUnit: unit,
+          isReading: false,
+          isPaused: true,
+          currentSentenceIndex: 0,
+        }));
+        persistPosition(nextState.blockIndex);
+
+        if (block) {
+          const spoken = blockToSpokenText(block, {
+            verbosity: verbosityRef.current,
+            codeSpeechMode: codeSpeechModeRef.current,
+          });
+          announce(spoken, "polite");
+          speechEngine.interrupt(spoken);
+
+          if (bridgeStore.state === "ready") {
+            const recMode =
+              block.type === "code" ||
+              block.type === "terminal_output" ||
+              block.type === "math"
+                ? "g1"
+                : "g2";
+            bridgeClient.sendBlock({
+              id: block.id,
+              type: block.type,
+              text: activeTextWindow || block.text,
+              sourceType: "reader",
+              recommendedBrailleMode: recMode,
+              tactileText: activeTextWindow || block.text,
+            });
+          }
+        }
+        return;
+      }
+
+      if (ev.type === "pan_left" || ev.type === "pan_right") {
+        if (bridgeStore.state === "ready" && activeTextWindow) {
+          bridgeClient.sendText(activeTextWindow);
+        }
+        if (activeTextWindow) {
+          announce(`Braille window: ${activeTextWindow}`, "polite");
+        }
+      } else if (ev.type === "route_cursor") {
+        const blockText = doc.blocks[nextState.blockIndex]?.text ?? "";
+        const ch = blockText[nextState.cursorOffset] ?? "";
+        announce(
+          `Cursor routed to offset ${nextState.cursorOffset + 1}${ch ? `: ${ch}` : ""}`,
+          "polite"
+        );
+      }
+    });
+  }, [announce, persistPosition]);
 
   // Cleanup
   useEffect(() => {
@@ -518,38 +1282,158 @@ export function useReader() {
     };
   }, []);
 
-  // Sentences of the paragraph on screen right now — drives the "Sentence
-  // A/B" progress readout and button disabled states.
   const currentSentences = useMemo(
-    () => splitIntoSentences(state.chunks[state.currentChunk] ?? ""),
-    [state.chunks, state.currentChunk]
+    () => splitIntoSentences(docRef.current?.blocks[state.currentBlockIndex]?.text ?? state.chunks[state.currentChunk] ?? ""),
+    [state.currentBlockIndex, state.currentChunk, state.chunks]
   );
+
+  const activeMathBlock = state.document?.blocks[state.currentBlockIndex];
+  const activeMathAst: MathNode | null = useMemo(() => {
+    if (!activeMathBlock || activeMathBlock.type !== "math") return null;
+    const raw = activeMathBlock.structure?.latex || activeMathBlock.text;
+    return parseMathExpression(raw);
+  }, [activeMathBlock]);
+
+  const activeMathNode: MathNode | null = useMemo(() => {
+    if (!activeMathAst) return null;
+    return getMathNodeAtPath(activeMathAst, state.mathPath);
+  }, [activeMathAst, state.mathPath]);
+
+  const mathBreadcrumb = useMemo(() => {
+    if (!activeMathAst) return "";
+    return formatMathBreadcrumb(activeMathAst, state.mathPath);
+  }, [activeMathAst, state.mathPath]);
+
+  const canMathZoomIn = Boolean(activeMathAst && canMathAstZoomIn(activeMathAst, state.mathPath));
+  const canMathStepOut = Boolean(activeMathAst && state.mathPath.length > 0);
+  const hasMathPrevSibling = useMemo(() => {
+    if (!activeMathAst || state.mathPath.length === 0) return false;
+    return stepMathPrevSibling(activeMathAst, state.mathPath).moved;
+  }, [activeMathAst, state.mathPath]);
+  const hasMathNextSibling = useMemo(() => {
+    if (!activeMathAst || state.mathPath.length === 0) return false;
+    return stepMathNextSibling(activeMathAst, state.mathPath).moved;
+  }, [activeMathAst, state.mathPath]);
+
+  const announceMathStep = useCallback(
+    (ast: MathNode, nextPath: number[], node: MathNode) => {
+      const breadcrumb = formatMathBreadcrumb(ast, nextPath);
+      const speech = mathNodeToSpeech(node);
+      const msg = speech ? `${breadcrumb}: ${speech}` : breadcrumb;
+      announce(msg, "polite");
+      speechEngine.interrupt(msg);
+      const bridgeStore = useBridgeStore.getState();
+      if (bridgeStore.state === "ready") {
+        bridgeClient.sendText(node.latex || speech || msg);
+      }
+    },
+    [announce]
+  );
+
+  const getLiveMathAst = useCallback((): MathNode | null => {
+    const doc = docRef.current;
+    const block = doc?.blocks[blockIndexRef.current];
+    if (!block || block.type !== "math") return null;
+    return parseMathExpression(block.structure?.latex || block.text);
+  }, []);
+
+  const mathZoomIn = useCallback(() => {
+    const ast = getLiveMathAst();
+    if (!ast) return;
+    const res = stepMathZoomIn(ast, mathPathRef.current);
+    if (!res.moved) {
+      announce("Leaf sub-expression reached. Step out to explore parent.", "polite");
+      return;
+    }
+    mathPathRef.current = res.path;
+    setState((s) => ({ ...s, mathPath: res.path }));
+    announceMathStep(ast, res.path, res.node);
+  }, [announce, announceMathStep, getLiveMathAst]);
+
+  const mathStepOut = useCallback(() => {
+    const ast = getLiveMathAst();
+    if (!ast) return;
+    const res = stepMathOut(ast, mathPathRef.current);
+    if (!res.moved) {
+      announce("Already at full math expression.", "polite");
+      return;
+    }
+    mathPathRef.current = res.path;
+    setState((s) => ({ ...s, mathPath: res.path }));
+    announceMathStep(ast, res.path, res.node);
+  }, [announce, announceMathStep, getLiveMathAst]);
+
+  const mathNextSibling = useCallback(() => {
+    const ast = getLiveMathAst();
+    if (!ast) return;
+    const res = stepMathNextSibling(ast, mathPathRef.current);
+    if (!res.moved) {
+      announce("End of sub-expression parts.", "polite");
+      return;
+    }
+    mathPathRef.current = res.path;
+    setState((s) => ({ ...s, mathPath: res.path }));
+    announceMathStep(ast, res.path, res.node);
+  }, [announce, announceMathStep, getLiveMathAst]);
+
+  const mathPrevSibling = useCallback(() => {
+    const ast = getLiveMathAst();
+    if (!ast) return;
+    const res = stepMathPrevSibling(ast, mathPathRef.current);
+    if (!res.moved) {
+      announce("Start of sub-expression parts.", "polite");
+      return;
+    }
+    mathPathRef.current = res.path;
+    setState((s) => ({ ...s, mathPath: res.path }));
+    announceMathStep(ast, res.path, res.node);
+  }, [announce, announceMathStep, getLiveMathAst]);
 
   return {
     ...state,
     currentSentences,
+    activeMathNode,
+    mathBreadcrumb,
+    canMathZoomIn,
+    canMathStepOut,
+    hasMathPrevSibling,
+    hasMathNextSibling,
     loadUrl,
     loadContent,
+    loadDocument,
     play,
     pause,
     togglePlayPause,
-    nextChunk,
-    prevChunk,
-    repeatChunk,
+    nextBlock,
+    prevBlock,
+    nextHeading,
+    prevHeading,
+    nextLine,
+    prevLine,
+    nextCell,
+    prevCell,
+    nextRow,
+    prevRow,
+    mathZoomIn,
+    mathStepOut,
+    mathNextSibling,
+    mathPrevSibling,
+    repeatCurrent,
+    selectBlock,
+    // Aliases for backward compatibility
+    nextChunk: nextBlock,
+    prevChunk: prevBlock,
+    repeatChunk: repeatCurrent,
     restart,
     jumpToHeading,
     nextSentence,
     prevSentence,
     toggleSentenceMode,
+    setVerbosity,
+    setCodeSpeechMode,
   };
 }
 
-/**
- * Fetch an article through our own server-side fetcher. The server validates
- * the URL, refuses private/link-local IPs (SSRF), caps the body size,
- * enforces a timeout, follows redirects with a hop limit, and strips cookies.
- * We no longer touch any third-party CORS proxy.
- */
 async function fetchArticleHtml(url: string): Promise<string> {
   const response = await fetch(API_READER_FETCH, {
     method: "POST",
@@ -560,9 +1444,7 @@ async function fetchArticleHtml(url: string): Promise<string> {
 
   if (!response.ok) {
     const data = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(
-      data.error ?? `Could not load the page. Status: ${response.status}`
-    );
+    throw new Error(data.error ?? `Could not load the page. Status: ${response.status}`);
   }
 
   const data = (await response.json()) as { html?: string };

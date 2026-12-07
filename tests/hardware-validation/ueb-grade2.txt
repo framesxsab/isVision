@@ -1,0 +1,8 @@
+# Fixture ID: fixture-ueb-g2-01
+# Description: Standard UEB Grade 2 contracted phrase: knowledge is power
+# Translation Table: en-ueb-g2
+# Expected Cell Count: 7
+# Expected Braille Cells: ⠅⠀⠆⠀⠏⠪⠻
+# Expected Dot Masks: [5, 0, 6, 0, 15, 42, 59]
+# ---
+knowledge is power

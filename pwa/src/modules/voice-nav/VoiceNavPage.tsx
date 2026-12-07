@@ -1,15 +1,17 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { STOPPED_ERROR_MESSAGE, speechRecognition } from "@/core/speech/SpeechRecognition";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { earcons } from "@/core/audio/Earcons";
 import { commands, resolveVoiceCommand } from "./commandRegistry";
+import { parseVoiceCommand } from "./voiceCommandParser";
 import { answerQuestion } from "./assistantAnswers";
 import { runVoiceAction } from "./voiceActions";
 import { Button } from "@/components/Button";
 import { IconEar, IconMicrophone } from "@/components/Icons";
 import { PageShell, SectionLabel } from "@/components/PageShell";
 import { useAnnounce } from "@/core/a11y/AriaLive";
+import { useOnlineStatus } from "@/core/hooks/useOnlineStatus";
 import { useSettingsStore } from "@/core/store/settingsStore";
 
 interface HistoryEntry {
@@ -17,6 +19,16 @@ interface HistoryEntry {
   command: string | null;
   timestamp: number;
 }
+
+const QUICK_LOCAL_COMMANDS = [
+  { label: "Open Reader", command: "open reader" },
+  { label: "Open AI Vision", command: "open ai vision" },
+  { label: "Open Tactile Output", command: "open tactile output" },
+  { label: "Open Settings", command: "open settings" },
+  { label: "Keyboard Shortcuts", command: "open shortcuts" },
+  { label: "Stop Speech", command: "stop speech" },
+  { label: "Help", command: "help" },
+] as const;
 
 function isMicPermissionError(message: string | null): boolean {
   if (!message) return false;
@@ -28,23 +40,35 @@ export default function VoiceNavPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const announce = useAnnounce();
+  const isOnline = useOnlineStatus();
+  const speechSupported = speechRecognition.isSupported;
+  const isFallbackActive = !isOnline || !speechSupported;
+
   const [isListening, setIsListening] = useState(false);
   const [lastTranscript, setLastTranscript] = useState("");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [manualInput, setManualInput] = useState("");
+  const [localFeedback, setLocalFeedback] = useState("");
   const setSetupStatus = useSettingsStore((s) => s.setSetupStatus);
   const voiceConfirmAloud = useSettingsStore((s) => s.voiceConfirmAloud);
+  const screenReaderMode = useSettingsStore((s) => s.screenReaderMode);
 
   useEffect(() => {
-    announce("Voice Navigation is ready. Press the button and speak a command.");
-    speechEngine.speak(
-      "Voice Navigation is ready. Press the large button and speak a command. I will listen for up to thirty seconds. Say help for a list of commands, or ask what is this for a description of the platform."
-    );
-  }, [announce]);
+    const readyAnnouncement = isFallbackActive
+      ? "Voice Navigation is ready in local command fallback mode. Type a command or choose a quick command."
+      : "Voice Navigation is ready. Press the button and speak a command.";
+    announce(readyAnnouncement, "polite");
+    if (!screenReaderMode) {
+      speechEngine.speak(
+        "Voice Navigation is ready. Press the large button and speak a command. I will listen for up to thirty seconds. Say help for a list of commands, or ask what is this for a description of the platform."
+      );
+    }
+  }, [announce, isFallbackActive, screenReaderMode]);
 
   const executeAction = useCallback(
     (action: string, options?: { silent?: boolean }) => {
-      const silent = options?.silent === true;
+      const silent = options?.silent === true || screenReaderMode;
       const say = (msg: string) => {
         if (!silent) speechEngine.interrupt(msg, { remember: false });
       };
@@ -54,29 +78,123 @@ export default function VoiceNavPage() {
             .filter((c) => c.module === "global")
             .map((c) => `${c.patterns[0]}: ${c.description}`)
             .join(". ");
-          speechEngine.interrupt(`Available commands. ${helpText}`, { remember: false });
+          const fullHelp = `Available commands. ${helpText}`;
+          setLocalFeedback(fullHelp);
+          announce(fullHelp, "polite");
+          say(fullHelp);
           break;
         }
         case "speed_up":
         case "slow_down":
           if (!runVoiceAction({ action, navigate, pathname: location.pathname, silent })) {
-            say(`Command ${action} is available on its module page.`);
+            const msg = `Command ${action} is available on its module page.`;
+            setLocalFeedback(msg);
+            announce(msg, "polite");
+            say(msg);
           }
           break;
         default:
           if (!runVoiceAction({ action, navigate, pathname: location.pathname, silent })) {
-            say(`Command ${action} is available on its module page.`);
+            const msg = `Command ${action} is available on its module page.`;
+            setLocalFeedback(msg);
+            announce(msg, "polite");
+            say(msg);
           }
       }
     },
-    [location.pathname, navigate]
+    [announce, location.pathname, navigate, screenReaderMode]
+  );
+
+  const runLocalCommand = useCallback(
+    (rawText: string) => {
+      const trimmed = rawText.trim();
+      const parsed = parseVoiceCommand(trimmed);
+
+      if (trimmed) {
+        setLastTranscript(trimmed);
+        setHistory((prev) =>
+          [
+            {
+              transcript: trimmed,
+              command: parsed.command?.name ?? null,
+              timestamp: Date.now(),
+            },
+            ...prev,
+          ].slice(0, 20)
+        );
+      }
+
+      if (parsed.reason === "empty") {
+        const msg = 'Enter a command such as "open reader", "open settings", or "help".';
+        setLocalFeedback(msg);
+        announce(msg, "polite");
+        return;
+      }
+
+      if (parsed.matched && parsed.action && parsed.command) {
+        setErrorMessage(null);
+        setManualInput("");
+        if (!screenReaderMode) {
+          earcons.success();
+        }
+        if (parsed.action !== "help") {
+          const feedback =
+            parsed.action === "stop_speech"
+              ? "Speech stopped."
+              : `Running ${parsed.command.description}.`;
+          setLocalFeedback(feedback);
+          announce(feedback, "polite");
+        }
+        executeAction(parsed.action, { silent: screenReaderMode });
+        return;
+      }
+
+      const answer = answerQuestion(trimmed, location.pathname);
+      if (answer) {
+        if (!screenReaderMode) {
+          earcons.success();
+          speechEngine.interrupt(answer.spoken);
+        }
+        setLocalFeedback(answer.spoken);
+        announce(answer.spoken, "polite");
+        return;
+      }
+
+      if (!screenReaderMode) {
+        earcons.error();
+      }
+      const noMatchMsg = `No matching local command for "${trimmed}". Try "open reader", "open settings", "shortcuts", or "help".`;
+      setLocalFeedback(noMatchMsg);
+      announce(noMatchMsg, "polite");
+    },
+    [announce, executeAction, location.pathname, screenReaderMode]
+  );
+
+  const handleManualSubmit = useCallback(
+    (e: FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+      runLocalCommand(manualInput);
+    },
+    [manualInput, runLocalCommand]
   );
 
   const handleListen = useCallback(async () => {
     if (!speechRecognition.isSupported) {
       const msg = "Voice recognition is not supported in this browser. Try Chrome on Android.";
       setErrorMessage(msg);
-      speechEngine.interrupt(msg);
+      setLocalFeedback(msg);
+      announce(msg, "polite");
+      if (!screenReaderMode) speechEngine.interrupt(msg);
+      return;
+    }
+
+    if (!isOnline) {
+      const msg =
+        "You are offline. Browser speech recognition requires a network connection. Use Local / Manual Command Input below.";
+      setErrorMessage(msg);
+      setLocalFeedback(msg);
+      announce(msg, "polite");
+      if (!screenReaderMode) speechEngine.interrupt(msg, { remember: false });
       return;
     }
 
@@ -89,7 +207,7 @@ export default function VoiceNavPage() {
     try {
       const result = await speechRecognition.listenWithAlternatives();
       setIsListening(false);
-      const match = await resolveVoiceCommand(result.alternatives);
+      const match = await resolveVoiceCommand(result.alternatives, { offline: !isOnline });
       const displayTranscript = match?.matchedAlternative ?? result.transcript;
       setLastTranscript(displayTranscript);
 
@@ -101,27 +219,41 @@ export default function VoiceNavPage() {
       setHistory((prev) => [entry, ...prev].slice(0, 20));
 
       if (match && match.confidence >= 0.55) {
+        if (match.urgency) {
+          speechEngine.stop();
+        }
+
+        if (match.requiresClarification) {
+          earcons.warning();
+          const clarifyMsg =
+            match.clarificationPrompt ||
+            `Did you mean ${match.command.description}? Say yes to confirm.`;
+          announce(clarifyMsg);
+          if (!screenReaderMode) speechEngine.interrupt(clarifyMsg, { remember: false });
+          return;
+        }
+
         earcons.success();
-        if (voiceConfirmAloud) {
+        if (voiceConfirmAloud && !screenReaderMode) {
           const echo = `I heard "${result.transcript}". ${match.command.description}.`;
           announce(echo);
           speechEngine.interrupt(echo, { remember: false });
           setTimeout(() => executeAction(match.command.action, { silent: true }), 1400);
         } else {
           announce(`Running ${match.command.description}.`);
-          executeAction(match.command.action);
+          executeAction(match.command.action, { silent: screenReaderMode });
         }
       } else {
         const answer = answerQuestion(result.transcript, location.pathname);
         if (answer) {
           earcons.success();
           announce(answer.spoken);
-          speechEngine.interrupt(answer.spoken);
+          if (!screenReaderMode) speechEngine.interrupt(answer.spoken);
         } else {
           earcons.error();
-          speechEngine.interrupt(
-            `I didn't understand "${result.transcript}". Try "what is this", "take a tour", or say help.`
-          );
+          const unknownMsg = `I didn't understand "${result.transcript}". Try "what is this", "take a tour", or say help.`;
+          announce(unknownMsg, "polite");
+          if (!screenReaderMode) speechEngine.interrupt(unknownMsg);
         }
       }
     } catch (err) {
@@ -130,9 +262,18 @@ export default function VoiceNavPage() {
       if (msg === STOPPED_ERROR_MESSAGE) return;
       setErrorMessage(msg);
       if (isMicPermissionError(msg)) setSetupStatus({ microphone: "denied" });
-      speechEngine.interrupt(msg);
+      announce(msg, "polite");
+      if (!screenReaderMode) speechEngine.interrupt(msg);
     }
-  }, [announce, executeAction, location.pathname, setSetupStatus, voiceConfirmAloud]);
+  }, [
+    announce,
+    executeAction,
+    isOnline,
+    location.pathname,
+    screenReaderMode,
+    setSetupStatus,
+    voiceConfirmAloud,
+  ]);
 
   const handleStopListening = useCallback(() => {
     speechRecognition.stop();
@@ -144,7 +285,10 @@ export default function VoiceNavPage() {
   const dismissError = useCallback(() => setErrorMessage(null), []);
 
   const groupedCommands = commands.reduce<Record<string, typeof commands>>(
-    (acc, cmd) => { (acc[cmd.module] ??= []).push(cmd); return acc; },
+    (acc, cmd) => {
+      (acc[cmd.module] ??= []).push(cmd);
+      return acc;
+    },
     {}
   );
 
@@ -180,6 +324,87 @@ export default function VoiceNavPage() {
 
       {/* ── Desktop 2-col layout ── */}
       <div className="flex-1 px-4 sm:px-6 lg:px-10 py-8 max-w-5xl mx-auto w-full">
+        {isFallbackActive && (
+          <section
+            aria-labelledby="local-command-heading"
+            data-testid="local-command-fallback"
+            className="mb-8 rounded-2xl border border-primary-400/40 bg-surface-1 p-5 sm:p-6"
+          >
+            <h2
+              id="local-command-heading"
+              className="text-base font-semibold text-stone-100"
+            >
+              Local / Manual Command Input
+            </h2>
+            <p className="text-sm text-stone-300 mt-1.5 leading-relaxed">
+              {!isOnline && !speechSupported
+                ? "You are offline and browser speech recognition is unavailable. Enter a command below or choose a quick trigger to navigate and control the app locally."
+                : !isOnline
+                  ? "You are currently offline. Local command routing remains available below without network access."
+                  : "Browser speech recognition is unavailable here. Enter a command below or choose a quick trigger to run commands locally."}
+            </p>
+
+            <form onSubmit={handleManualSubmit} className="mt-4 flex flex-col sm:flex-row gap-3">
+              <div className="flex-1">
+                <label
+                  htmlFor="manual-voice-command"
+                  className="block text-sm font-medium text-stone-200 mb-1.5"
+                >
+                  Type a command
+                </label>
+                <input
+                  id="manual-voice-command"
+                  type="text"
+                  value={manualInput}
+                  onChange={(e) => setManualInput(e.target.value)}
+                  placeholder='e.g. "open reader", "open settings", "help"'
+                  aria-describedby="manual-voice-command-hint"
+                  className="w-full min-h-touch bg-surface-2 text-stone-100 border border-surface-border rounded-xl px-4 py-3 placeholder:text-stone-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"
+                />
+                <p id="manual-voice-command-hint" className="text-xs text-stone-300 mt-1.5">
+                  Matches offline phrases deterministically without external speech services.
+                </p>
+              </div>
+              <div className="sm:self-start sm:mt-7">
+                <Button type="submit" variant="primary" className="w-full sm:w-auto">
+                  Run command
+                </Button>
+              </div>
+            </form>
+
+            <div className="mt-4">
+              <p className="text-xs uppercase tracking-[0.16em] font-semibold text-stone-300 mb-2">
+                Quick commands
+              </p>
+              <div
+                data-testid="quick-command-triggers"
+                className="flex flex-wrap gap-2"
+              >
+                {QUICK_LOCAL_COMMANDS.map((item) => (
+                  <Button
+                    key={item.command}
+                    type="button"
+                    variant="secondary"
+                    onClick={() => runLocalCommand(item.command)}
+                    className="text-sm"
+                  >
+                    {item.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="local-command-feedback"
+              className="mt-4 text-sm text-stone-200 min-h-[1.25rem]"
+            >
+              {localFeedback}
+            </p>
+          </section>
+        )}
+
         <div className="flex flex-col lg:flex-row gap-8 lg:gap-12">
 
           {/* LEFT — mic + status */}

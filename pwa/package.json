@@ -8,14 +8,16 @@
     "node": ">=20"
   },
   "scripts": {
-    "predev": "node scripts/copy-liblouis-assets.mjs",
+    "predev": "node scripts/copy-liblouis-assets.mjs && node scripts/copy-ocr-assets.mjs && node scripts/copy-pdf-assets.mjs",
     "dev": "node scripts/start-dev.mjs",
     "dev:client": "vite",
     "check-env": "node scripts/check-env-leakage.mjs",
     "copy-liblouis": "node scripts/copy-liblouis-assets.mjs",
-    "prebuild": "npm run check-env && npm run copy-liblouis",
+    "copy-ocr": "node scripts/copy-ocr-assets.mjs",
+    "copy-pdf": "node scripts/copy-pdf-assets.mjs",
+    "prebuild": "npm run check-env && npm run copy-liblouis && npm run copy-ocr && npm run copy-pdf",
     "build": "tsc -b && node scripts/vite-build.mjs",
-    "prepreview": "node scripts/copy-liblouis-assets.mjs",
+    "prepreview": "node scripts/copy-liblouis-assets.mjs && node scripts/copy-ocr-assets.mjs && node scripts/copy-pdf-assets.mjs",
     "preview": "vite preview",
     "server": "node server/index.mjs",
     "verify": "npm run build && npm test && npm run test:a11y",
@@ -25,11 +27,14 @@
     "audit:mobile": "node scripts/mobile-audit.mjs"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "dompurify": "^3.4.5",
     "liblouis": "^0.4.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router-dom": "6.30.3",
+    "tesseract.js": "^7.0.0",
     "zustand": "^5.0.5"
   },
   "devDependencies": {

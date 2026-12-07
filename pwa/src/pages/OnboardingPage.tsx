@@ -169,6 +169,8 @@ export default function OnboardingPage() {
   const completeOnboarding = useSettingsStore((s) => s.completeOnboarding);
   const setVoiceURI = useSettingsStore((s) => s.setVoiceURI);
   const voiceURI = useSettingsStore((s) => s.voiceURI);
+  const screenReaderMode = useSettingsStore((s) => s.screenReaderMode);
+  const setScreenReaderMode = useSettingsStore((s) => s.setScreenReaderMode);
   const setSetupStatus = useSettingsStore((s) => s.setSetupStatus);
 
   useEffect(() => {
@@ -380,6 +382,43 @@ export default function OnboardingPage() {
           </p>
         </div>
 
+        <div className="w-full mb-6 rounded-2xl surface-panel border border-surface-border p-4 animate-fade-up">
+          <label className="flex items-center justify-between gap-4 min-h-touch cursor-pointer rounded-lg px-2 py-1 focus-within:ring-2 focus-within:ring-primary-400 focus-within:ring-offset-2 focus-within:ring-offset-surface-0">
+            <div className="flex-1 min-w-0 text-left">
+              <span className="text-stone-50 font-medium block">Screen Reader Mode</span>
+              <span className="text-stone-400 text-xs block mt-0.5">
+                Silences built-in speech so your screen reader (NVDA, JAWS, Narrator, or VoiceOver) handles speech. Toggle anytime with Alt+Shift+S.
+              </span>
+            </div>
+            <span className="relative inline-flex shrink-0">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-checked={screenReaderMode}
+                checked={screenReaderMode}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setScreenReaderMode(next);
+                  setLiveMessage(
+                    next
+                      ? "Screen Reader Mode enabled. Built-in speech muted."
+                      : "Screen Reader Mode disabled. Built-in speech active."
+                  );
+                }}
+                className="peer sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none block w-12 h-7 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1 left-1 w-5 h-5 rounded-full bg-stone-400 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-all duration-200"
+              />
+            </span>
+          </label>
+        </div>
+
         <div className="w-full space-y-3 animate-fade-up">
           <Button
             ref={firstActionRef}
@@ -450,6 +489,45 @@ export default function OnboardingPage() {
         <h1 className="text-3xl font-bold text-stone-50 mb-4 tracking-tight">{currentStep.title}</h1>
         <p className="text-lg text-stone-300/90 leading-relaxed">{currentStep.description}</p>
       </div>
+
+      {currentStep.id === "welcome" && (
+        <div className="w-full mb-8 rounded-2xl surface-panel border border-surface-border p-4 animate-fade-up">
+          <label className="flex items-center justify-between gap-4 min-h-touch cursor-pointer rounded-lg px-2 py-1 focus-within:ring-2 focus-within:ring-primary-400 focus-within:ring-offset-2 focus-within:ring-offset-surface-0">
+            <div className="flex-1 min-w-0 text-left">
+              <span className="text-stone-50 font-medium block">Screen Reader Mode</span>
+              <span className="text-stone-400 text-xs block mt-0.5">
+                Silences built-in speech so your screen reader handles speech. Earcons, haptics, and Braille stay active.
+              </span>
+            </div>
+            <span className="relative inline-flex shrink-0">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-checked={screenReaderMode}
+                checked={screenReaderMode}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setScreenReaderMode(next);
+                  setLiveMessage(
+                    next
+                      ? "Screen Reader Mode enabled. Built-in speech muted."
+                      : "Screen Reader Mode disabled. Built-in speech active."
+                  );
+                }}
+                className="peer sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none block w-12 h-7 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1 left-1 w-5 h-5 rounded-full bg-stone-400 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-all duration-200"
+              />
+            </span>
+          </label>
+        </div>
+      )}
 
       {isPermissionsStep && (
         <div className="w-full space-y-3 mb-8">

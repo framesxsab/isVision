@@ -1,0 +1,8 @@
+# Fixture ID: fixture-table-01
+# Description: Two-column tabular tactile row
+# Translation Table: en-ueb-g1
+# Expected Cell Count: 8
+# Expected Braille Cells: ⠠⠁⠼⠁⠀⠸⠳⠀⠠⠃⠼⠁
+# Expected Dot Masks: [32, 1, 60, 1, 0, 48, 57, 0, 32, 3, 60, 1]
+# ---
+A1 | B1

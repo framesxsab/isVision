@@ -4,11 +4,13 @@ import {
   buildIntentAllowedNames,
   buildIntentSystemPrompt,
   buildIntentUserPrompt,
+  buildJevIntentQuestions,
   clampIntentConfidence,
   extractIntentJsonObject,
   formatIntentCatalog,
   normalizeIntentText,
   parseIntentModelResult,
+  parseJevIntentResponse,
   sanitizeIntentCatalog,
 } from "./intent.js";
 
@@ -189,5 +191,104 @@ describe("prompt builders", () => {
   it("omits the alternatives line when there are none", () => {
     const prompt = buildIntentUserPrompt("read the article");
     expect(prompt).toBe("Transcript: read the article");
+  });
+});
+
+describe("buildJevIntentQuestions", () => {
+  it("formats catalog commands into a Jev Choice question plus Noul fan-outs", () => {
+    const catalog = sanitizeIntentCatalog(CATALOG, AVAILABLE);
+    const questions = buildJevIntentQuestions(catalog, AVAILABLE);
+
+    expect(questions.command.type).toBe("choice");
+    expect(questions.command.criteria).toHaveProperty("open_reader");
+    expect(questions.command.criteria).toHaveProperty("open_vision");
+    expect(questions.command.criteria).toHaveProperty("none");
+    expect(questions.command.criteria.open_reader).toContain("Open Accessible Reader");
+
+    expect(questions.urgency.type).toBe("noul");
+    expect(questions.needs_confirmation.type).toBe("noul");
+  });
+
+  it("handles empty catalog and falls back to availableCommands list", () => {
+    const questions = buildJevIntentQuestions([], AVAILABLE);
+    expect(questions.command.criteria).toHaveProperty("open_reader");
+    expect(questions.command.criteria).toHaveProperty("none");
+  });
+});
+
+describe("parseJevIntentResponse", () => {
+  const allowed = new Set(["open_reader", "open_vision", "stop"]);
+
+  it("extracts command, confidence, and fan-out flags", () => {
+    const jevResult = {
+      model: "jev-1.13.0",
+      answers: {
+        command: {
+          type: "choice",
+          choice: "open_reader",
+          confidence: 0.94,
+          probabilities: {
+            open_reader: 0.85,
+            open_vision: 0.10,
+            none: 0.05,
+          },
+        },
+        urgency: {
+          type: "noul",
+          noul: 0.1,
+        },
+        needs_confirmation: {
+          type: "noul",
+          noul: 0.05,
+        },
+      },
+    };
+
+    const res = parseJevIntentResponse(jevResult, allowed);
+    expect(res.command).toBe("open_reader");
+    expect(res.confidence).toBe(0.94);
+    expect(res.urgency).toBe(false);
+    expect(res.needsConfirmation).toBe(false);
+    expect(res.alternativeGuesses).toEqual([
+      { command: "open_vision", probability: 0.10 },
+    ]);
+  });
+
+  it("recognizes high urgency and destructive flags", () => {
+    const jevResult = {
+      answers: {
+        command: {
+          choice: "stop",
+          confidence: 0.99,
+        },
+        urgency: {
+          noul: 0.95,
+        },
+        needs_confirmation: {
+          noul: 0.85,
+        },
+      },
+    };
+
+    const res = parseJevIntentResponse(jevResult, allowed);
+    expect(res.command).toBe("stop");
+    expect(res.urgency).toBe(true);
+    expect(res.needsConfirmation).toBe(true);
+  });
+
+  it("maps none choice or unallowed choices to null command", () => {
+    const jevNone = {
+      answers: {
+        command: { choice: "none", confidence: 0.9 },
+      },
+    };
+    expect(parseJevIntentResponse(jevNone, allowed).command).toBeNull();
+
+    const jevUnknown = {
+      answers: {
+        command: { choice: "hallucinated_cmd", confidence: 0.9 },
+      },
+    };
+    expect(parseJevIntentResponse(jevUnknown, allowed).command).toBeNull();
   });
 });

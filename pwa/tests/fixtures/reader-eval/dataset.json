@@ -1,0 +1,301 @@
+[
+  {
+    "id": "python_nested_function",
+    "category": "code",
+    "name": "Python Function with Nesting",
+    "language": "python",
+    "input": "def authenticate_user(credentials, role=\"user\"):\n    if not credentials:\n        raise ValueError(\"Empty credentials\")\n    if role == \"admin\":\n        if not credentials.get(\"is_admin\"):\n            return False\n        audit_log(\"Admin access granted\")\n    return True",
+    "expectedLineCount": 8,
+    "expectedIndentLevels": [
+      0,
+      1,
+      2,
+      1,
+      2,
+      3,
+      2,
+      1
+    ],
+    "expectedBrailleMode": "g1",
+    "identifiers": [
+      "authenticate_user",
+      "credentials",
+      "role",
+      "ValueError",
+      "audit_log"
+    ],
+    "punctuation": [
+      "(",
+      ")",
+      ":",
+      "==",
+      "\"",
+      "not"
+    ]
+  },
+  {
+    "id": "java_class",
+    "category": "code",
+    "name": "Java Class with Method",
+    "language": "java",
+    "input": "public class Calculator {\n    public static int add(int a, int b) {\n        // Compute sum\n        return a + b;\n    }\n}",
+    "expectedLineCount": 6,
+    "expectedBrailleMode": "g1",
+    "identifiers": [
+      "Calculator",
+      "add",
+      "a",
+      "b"
+    ],
+    "punctuation": [
+      "{",
+      "}",
+      "(",
+      ")",
+      ";",
+      "+",
+      "//"
+    ]
+  },
+  {
+    "id": "typescript_interface",
+    "category": "code",
+    "name": "TypeScript Interface",
+    "language": "typescript",
+    "input": "export interface UserProfile {\n    readonly id: string;\n    username: string;\n    age?: number;\n    tags: string[];\n}",
+    "expectedLineCount": 6,
+    "expectedBrailleMode": "g1",
+    "identifiers": [
+      "UserProfile",
+      "id",
+      "username",
+      "age",
+      "tags"
+    ],
+    "punctuation": [
+      "{",
+      "}",
+      ":",
+      ";",
+      "?",
+      "[",
+      "]"
+    ]
+  },
+  {
+    "id": "json_document",
+    "category": "code",
+    "name": "JSON Document",
+    "language": "json",
+    "input": "{\n  \"name\": \"isVision\",\n  \"version\": \"0.2.0\",\n  \"features\": [\n    \"reader\",\n    \"tactile\",\n    \"vision\"\n  ],\n  \"active\": true\n}",
+    "expectedLineCount": 10,
+    "expectedBrailleMode": "g1",
+    "identifiers": [
+      "name",
+      "version",
+      "features",
+      "active"
+    ],
+    "punctuation": [
+      "{",
+      "}",
+      "[",
+      "]",
+      ":",
+      ",",
+      "\""
+    ]
+  },
+  {
+    "id": "shell_commands",
+    "category": "terminal",
+    "name": "Shell Commands",
+    "input": "$ cd pwa\n$ npm run build -- --mode=production\n$ export NODE_ENV=production",
+    "expectedBlockType": "terminal_output",
+    "expectedBrailleMode": "g1",
+    "commands": [
+      "cd pwa",
+      "npm run build",
+      "export NODE_ENV=production"
+    ],
+    "punctuation": [
+      "$",
+      "--",
+      "=",
+      "/"
+    ]
+  },
+  {
+    "id": "stack_trace",
+    "category": "terminal",
+    "name": "Error Stack Trace",
+    "input": "TypeError: Cannot read properties of undefined (reading 'blocks')\n    at AccessibleBlockRenderer.tsx:82:14\n    at renderWithHooks (react-dom.development.js:15486:18)\n    at mountIndeterminateComponent (react-dom.development.js:20103:13)",
+    "expectedBlockType": "terminal_output",
+    "expectedBrailleMode": "g1",
+    "paths": [
+      "AccessibleBlockRenderer.tsx:82:14",
+      "react-dom.development.js:15486:18"
+    ]
+  },
+  {
+    "id": "markdown_article",
+    "category": "markdown",
+    "name": "Markdown Article with Hierarchy",
+    "input": "# Architecture Overview\nThis document describes the isVision architecture.\n\n## Core Engines\nThe core engine consists of deterministic parsers.\n\n### Reader Engine\nProvides semantic navigation.\n\n> Accessibility is not an afterthought.",
+    "expectedHeadings": [
+      {
+        "level": 1,
+        "text": "Architecture Overview"
+      },
+      {
+        "level": 2,
+        "text": "Core Engines"
+      },
+      {
+        "level": 3,
+        "text": "Reader Engine"
+      }
+    ],
+    "expectedHasQuote": true
+  },
+  {
+    "id": "nested_list",
+    "category": "markdown",
+    "name": "Nested List",
+    "input": "* Input Adapters\n  * HTML Parser\n  * Markdown Parser\n* Core Document\n* Output Engines",
+    "expectedBlockType": "list",
+    "expectedItemCount": 3
+  },
+  {
+    "id": "html_table",
+    "category": "table",
+    "name": "HTML Table with Caption and Headers",
+    "htmlInput": "<table>\n  <caption>Benchmark Results</caption>\n  <thead>\n    <tr><th scope=\"col\">Model</th><th scope=\"col\">Latency</th><th scope=\"col\">Accuracy</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>Model A</td><td>12ms</td><td>98.5%</td></tr>\n    <tr><td>Model B</td><td>24ms</td><td>99.1%</td></tr>\n  </tbody>\n</table>",
+    "expectedCaption": "Benchmark Results",
+    "expectedHeaders": [
+      "Model",
+      "Latency",
+      "Accuracy"
+    ],
+    "expectedRowCount": 2,
+    "expectedColCount": 3,
+    "sampleCell": {
+      "row": 0,
+      "col": 1,
+      "value": "12ms",
+      "header": "Latency"
+    }
+  },
+  {
+    "id": "table_row_headers",
+    "category": "table",
+    "name": "Table with Row Headers",
+    "htmlInput": "<table>\n  <thead>\n    <tr><th>Student</th><th>Math</th><th>Physics</th></tr>\n  </thead>\n  <tbody>\n    <tr><th scope=\"row\">Alice</th><td>95</td><td>88</td></tr>\n    <tr><th scope=\"row\">Bob</th><td>82</td><td>91</td></tr>\n  </tbody>\n</table>",
+    "expectedHeaders": [
+      "Student",
+      "Math",
+      "Physics"
+    ],
+    "expectedRowHeaders": [
+      "Alice",
+      "Bob"
+    ],
+    "expectedRowCount": 2,
+    "expectedColCount": 3,
+    "sampleCell": {
+      "row": 0,
+      "col": 1,
+      "value": "95",
+      "header": "Math",
+      "rowHeader": "Alice"
+    }
+  },
+  {
+    "id": "simple_algebra",
+    "category": "math",
+    "name": "Simple Algebra",
+    "latex": "2x + 5 = 15",
+    "expectedSpokenContains": [
+      "2 x plus 5",
+      "equals 15"
+    ],
+    "expectedBrailleMode": "g1"
+  },
+  {
+    "id": "fraction",
+    "category": "math",
+    "name": "Fraction",
+    "latex": "\\frac{a + b}{c - d}",
+    "expectedSpokenContains": [
+      "fraction",
+      "a plus b",
+      "over",
+      "c minus d"
+    ],
+    "expectedBrailleMode": "g1"
+  },
+  {
+    "id": "exponent",
+    "category": "math",
+    "name": "Exponents and Powers",
+    "latex": "x^2 + y^3 = z^2",
+    "expectedSpokenContains": [
+      "x squared",
+      "y cubed",
+      "z squared"
+    ],
+    "expectedBrailleMode": "g1"
+  },
+  {
+    "id": "matrix",
+    "category": "math",
+    "name": "2x2 Matrix",
+    "latex": "\\begin{matrix} 1 & 0 \\\\ 0 & 1 \\end{matrix}",
+    "expectedSpokenContains": [
+      "matrix",
+      "row 1",
+      "row 2"
+    ],
+    "expectedBrailleMode": "g1"
+  },
+  {
+    "id": "mixed_prose_math",
+    "category": "mixed",
+    "name": "Mixed Prose and Math",
+    "input": "The quadratic formula computes roots of polynomials:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\nHere a, b, and c are constants.",
+    "expectedBlockTypes": [
+      "paragraph",
+      "math",
+      "paragraph"
+    ],
+    "expectedMathSpokenContains": [
+      "fraction",
+      "square root of"
+    ]
+  },
+  {
+    "id": "mixed_prose_code",
+    "category": "mixed",
+    "name": "Mixed Prose and Code",
+    "input": "Install the dependencies before building:\n\n```bash\nnpm install\n```\n\nThen start the development server.",
+    "expectedBlockTypes": [
+      "paragraph",
+      "code",
+      "paragraph"
+    ],
+    "expectedCodeLang": "bash"
+  },
+  {
+    "id": "vision_produced_doc",
+    "category": "vision",
+    "name": "Vision Produced Document",
+    "visionInput": {
+      "description": "A safety notice on a laboratory door warning of wet floor hazard. The sign has a large header Lab Safety followed by text Authorized Personnel Only.",
+      "mode": "read_text",
+      "priority": 2,
+      "scene_type": "indoor"
+    },
+    "expectedHasWarning": true,
+    "expectedWarningText": "wet floor hazard"
+  }
+]

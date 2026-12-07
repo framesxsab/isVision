@@ -30,6 +30,7 @@ import {
 } from "./brailleFrames";
 import {
   ALLOWED_FILE_EXTENSIONS,
+  detectCodeOrMath,
   MAX_INPUT_CHARS,
   readTextFile,
   takeTactileHandoff,
@@ -42,6 +43,10 @@ import {
 } from "./exportHistory";
 import { ScaledPreview, ZoomControls, type ZoomLevel } from "./previewZoom";
 import { useTactileStore } from "./tactileStore";
+import { downloadBrfFile } from "./brfExporter";
+import { useBridgeStore } from "@/core/bridge/bridgeStore";
+import { bridgeClient } from "@/core/bridge/bridgeClient";
+import type { AccessibleDocument } from "@/core/document/AccessibleDocument";
 
 type SerialPortLike = {
   open: (options: { baudRate: number }) => Promise<void>;
@@ -66,6 +71,10 @@ const LANGUAGE_OPTIONS = [
   { id: "en-g2", label: "English UEB" },
   { id: "fr-g2", label: "Français" },
   { id: "de-g2", label: "Deutsch" },
+  { id: "en-comp8", label: "8-Dot Computer Braille" },
+  { id: "es-g1", label: "Español" },
+  { id: "hi-g1", label: "हिन्दी (Hindi)" },
+  { id: "nemeth", label: "Nemeth Math" },
 ] as const;
 
 function moveLanguageSelection(
@@ -147,15 +156,131 @@ export default function TactileOutputPage() {
   const hidCap = useMemo(() => detectWebHid(), []);
   const clipboardReadCap = useMemo(() => detectClipboardRead(), []);
 
+  // Phase 6: Local OS Companion Bridge State
+  const bridgeState = useBridgeStore((s) => s.state);
+  const bridgeCaps = useBridgeStore((s) => s.capabilities);
+  const bridgeToken = useBridgeStore((s) => s.pairingToken);
+  const bridgeError = useBridgeStore((s) => s.errorMessage);
+  const reconnectAttempts = useBridgeStore((s) => s.reconnectAttempts);
+  const [tokenInput, setTokenInput] = useState(bridgeToken);
+  const [handoffDoc, setHandoffDoc] = useState<AccessibleDocument | null>(null);
+
+  useEffect(() => {
+    setTokenInput(bridgeToken);
+  }, [bridgeToken]);
+
+  const bridgeStatusDescription = {
+    disabled: "Local OS companion is disabled.",
+    connecting: "Connecting to local companion on 127.0.0.1:8765...",
+    pairing: "Companion requires authentication. Enter pairing token below.",
+    ready: bridgeCaps?.mock
+      ? "Simulation mode: No physical braille display is receiving output."
+      : bridgeCaps?.brltty && bridgeCaps.cellCount === 0
+      ? "BRLTTY detected: No braille display connected."
+      : bridgeCaps?.brltty && !bridgeCaps.mock
+      ? `Physical braille display connected: Output: BRLTTY. Cells: ${bridgeCaps.cellCount}. Dots: ${bridgeCaps.dotCount}.`
+      : "Companion bridge authenticated and ready.",
+    reconnecting: `Connection lost. Reconnecting (attempt ${reconnectAttempts} of 3)...`,
+    error: `Bridge error: ${bridgeError || "Unknown error"}`,
+    disconnected: "Local companion not running or disconnected.",
+  }[bridgeState];
+
+  const bridgeBadgeLabel = {
+    disabled: "Not Connected",
+    disconnected: "Disconnected",
+    connecting: "Connecting...",
+    pairing: "Pairing Required",
+    reconnecting: `Reconnecting (${reconnectAttempts}/3)...`,
+    ready: bridgeCaps?.mock
+      ? "Connected — Mock display"
+      : bridgeCaps?.brltty && bridgeCaps.cellCount === 0
+      ? "BRLTTY (No Display)"
+      : bridgeCaps?.brltty && !bridgeCaps.mock
+      ? "Connected — BRLTTY"
+      : (bridgeCaps?.deviceName ? `${bridgeCaps.deviceName} Connected` : "Connected"),
+    error: "Connection Error",
+  }[bridgeState];
+
+  const bridgeBadgeClass = {
+    disabled: "bg-surface-3 text-stone-400 border border-surface-border",
+    disconnected: "bg-surface-3 text-stone-400 border border-surface-border",
+    connecting: "bg-amber-950/80 text-amber-300 border border-amber-800",
+    pairing: "bg-amber-950/80 text-amber-300 border border-amber-800",
+    reconnecting: "bg-amber-950/80 text-amber-300 border border-amber-800",
+    ready: "bg-emerald-950/80 text-emerald-300 border border-emerald-800",
+    error: "bg-rose-950/80 text-rose-300 border border-rose-800",
+  }[bridgeState];
+
+  const handleConnectCompanion = () => {
+    announce("Connecting to local OS companion...");
+    bridgeClient.connect();
+  };
+
+  const handleConfirmPairing = () => {
+    if (!tokenInput.trim()) return;
+    announce("Submitting pairing token...");
+    bridgeClient.authenticate(tokenInput.trim());
+  };
+
+  const handleSendBridgeText = () => {
+    if (bridgeState !== "ready") return;
+    if (handoffDoc?.blocks?.length === 1) {
+      const b = handoffDoc.blocks[0]!;
+      const recMode =
+        b.type === "code" || b.type === "terminal_output" || b.type === "math"
+          ? "g1"
+          : "g2";
+      bridgeClient.sendBlock({
+        id: b.id,
+        type: b.type,
+        text: b.text,
+        sourceType: "reader",
+        recommendedBrailleMode: recMode,
+        tactileText: b.text,
+      });
+      announce("Sent current accessible block to local companion");
+    } else if (cells && cells.length > 0 && bridgeCaps?.supportsFrames) {
+      bridgeClient.sendFrame({
+        index: 0,
+        cellStart: 0,
+        masks: cells.map((c) => c.mask),
+      });
+      announce(`Sent ${cells.length} braille cells to local companion`);
+    } else {
+      bridgeClient.sendText(text);
+      announce("Sent text to local companion");
+    }
+  };
+
+  const handleClearBridge = () => {
+    if (bridgeState !== "ready") return;
+    bridgeClient.clearDisplay();
+    announce("Cleared display on companion");
+  };
+
+  const handleDisconnectCompanion = () => {
+    bridgeClient.disconnect();
+    announce("Disconnected from companion");
+  };
+
   useEffect(() => {
     // Consume any text another module handed off (e.g. Reader). One-shot so
     // a stale handoff doesn't keep stomping the textarea on later mounts.
     const handoff = takeTactileHandoff();
     if (handoff && handoff.text.trim().length > 0) {
       setText(handoff.text);
+      if (handoff.document) {
+        setHandoffDoc(handoff.document);
+      }
+      if (handoff.recommendedMode) {
+        setTranslatorMode(handoff.recommendedMode);
+      }
       rememberImportedText(handoff.text, handoff.source);
       const label = handoff.source ? `text from ${handoff.source}` : "imported text";
-      announce(`Loaded ${label}. ${handoff.text.length} characters.`);
+      const blockCount = handoff.document?.blocks?.length;
+      const structSummary = blockCount ? ` with ${blockCount} accessible blocks` : "";
+      const modeNotice = handoff.recommendedMode === "g1" ? " Switched to Grade 1 Computer Braille for code clarity." : "";
+      announce(`Loaded ${label}${structSummary}.${modeNotice} ${handoff.text.length} characters.`);
       return;
     }
     if (lastImportedText && lastImportedText.length > 0) {
@@ -309,6 +434,56 @@ export default function TactileOutputPage() {
     recordExportNow("save");
     updateStatus("Frame file created.");
   };
+
+  const exportBrf = () => {
+    const lineWidth: 40 | 80 = bridgeCaps?.cellCount === 80 ? 80 : 40;
+    const result = downloadBrfFile(braillePreview, {
+      title: lastImportSource || handoffDoc?.metadata?.title || "isvision-braille",
+      lineWidth,
+    });
+    if (!result.content) {
+      updateStatus("Nothing to export as BRF yet. Enter text first.");
+      announce("Nothing to export as BRF yet.", "polite");
+      return;
+    }
+    recordExportNow("save");
+    const msg = `Exported ${result.filename} (${result.lineCount} lines, ${result.pageCount} ${result.pageCount === 1 ? "page" : "pages"}, ${lineWidth} cells).`;
+    updateStatus(msg);
+    announce(msg, "polite");
+    speechEngine.interrupt(msg);
+  };
+
+  // Bidirectional Braille Input: pan through frames and re-emit to connected display
+  const activeFrameIndexRef = useRef(0);
+  useEffect(() => {
+    return bridgeClient.onInput((ev) => {
+      if (frames.length === 0) return;
+      if (ev.type === "pan_right") {
+        activeFrameIndexRef.current = Math.min(frames.length - 1, activeFrameIndexRef.current + 1);
+      } else if (ev.type === "pan_left") {
+        activeFrameIndexRef.current = Math.max(0, activeFrameIndexRef.current - 1);
+      } else if (ev.type === "route_cursor") {
+        const frame = frames[activeFrameIndexRef.current];
+        if (frame) {
+          announce(`Routed cursor to cell ${ev.cellIndex + 1}.`, "polite");
+        }
+        return;
+      } else {
+        return;
+      }
+      const nextFrame = frames[activeFrameIndexRef.current];
+      if (nextFrame) {
+        if (useBridgeStore.getState().state === "ready") {
+          bridgeClient.sendFrame({
+            index: nextFrame.index,
+            cellStart: nextFrame.cellStart,
+            masks: nextFrame.cells.map((c) => c.mask),
+          });
+        }
+        announce(`Frame ${activeFrameIndexRef.current + 1} of ${frames.length}.`, "polite");
+      }
+    });
+  }, [frames, announce]);
 
   const speakPreview = () => {
     speechEngine.interrupt(`${cells.length} cells in ${frames.length} frames. ${braillePreview}`);
@@ -546,7 +721,7 @@ export default function TactileOutputPage() {
                 <fieldset className="mt-3">
                   <legend className="text-sm font-semibold text-stone-200 mb-2">Language</legend>
                   <div
-                    className="grid grid-cols-3 gap-2"
+                    className="grid grid-cols-2 sm:grid-cols-3 gap-2"
                     role="radiogroup"
                     aria-label="Liblouis braille language"
                   >
@@ -572,6 +747,54 @@ export default function TactileOutputPage() {
                   </div>
                 </fieldset>
               )}
+
+              {(handoffDoc?.blocks.some(
+                (b) => b.type === "code" || b.type === "terminal_output"
+              ) ||
+                detectCodeOrMath(text)) &&
+                !(translatorMode === "g2" && language === "en-comp8") && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary-800/60 bg-primary-950/30 p-2.5">
+                    <span className="text-xs text-stone-200 flex-1">
+                      Code or technical syntax detected — 8-Dot Computer Braille preserves exact punctuation and indentation.
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="tactile-recommend-comp8"
+                      onClick={() => {
+                        setTranslatorMode("g2");
+                        setLanguage("en-comp8");
+                        announce(
+                          "Switched to 8-Dot Computer Braille for exact code punctuation and indentation",
+                          "polite"
+                        );
+                      }}
+                      className="min-h-touch rounded-lg border border-primary-500/60 bg-primary-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
+                    >
+                      Switch to 8-Dot Computer Braille (Code)
+                    </button>
+                  </div>
+                )}
+
+              {handoffDoc?.blocks.some((b) => b.type === "math") &&
+                !(translatorMode === "g2" && language === "nemeth") && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary-800/60 bg-primary-950/30 p-2.5">
+                    <span className="text-xs text-stone-200 flex-1">
+                      Mathematical expression detected — Nemeth Math preserves math notation.
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="tactile-recommend-nemeth"
+                      onClick={() => {
+                        setTranslatorMode("g2");
+                        setLanguage("nemeth");
+                        announce("Switched to Nemeth Math braille table", "polite");
+                      }}
+                      className="min-h-touch rounded-lg border border-primary-500/60 bg-primary-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
+                    >
+                      Switch to Nemeth Math Braille
+                    </button>
+                  </div>
+                )}
 
               {translatorBusy && (
                 <p className="text-sm text-primary-300 mt-2" role="status" aria-live="polite">
@@ -696,6 +919,181 @@ export default function TactileOutputPage() {
                 </p>
               </div>
             </section>
+
+            {/* Local OS Companion Bridge Section */}
+            <section
+              aria-labelledby="bridge-heading"
+              className="bg-surface-1 border border-surface-border rounded-xl p-4 space-y-3"
+              data-testid="local-companion-bridge"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 id="bridge-heading" className="text-lg font-semibold text-white">
+                  Local OS Bridge (BRLTTY / Companion)
+                </h2>
+                <span
+                  className={`text-xs px-2.5 py-1 rounded-full font-medium ${bridgeBadgeClass}`}
+                  role="status"
+                  aria-live="polite"
+                  data-testid="bridge-status-badge"
+                >
+                  {bridgeBadgeLabel}
+                </span>
+              </div>
+              <p className="text-xs text-stone-400 m-0" data-testid="bridge-status-desc">
+                {bridgeStatusDescription}
+              </p>
+
+              {bridgeState === "ready" && bridgeCaps ? (
+                <div className="space-y-3" data-testid="bridge-device-info">
+                  {bridgeCaps.mock ? (
+                    <div
+                      className="p-3 bg-amber-950/40 border border-amber-800/80 rounded-lg text-amber-200 text-xs"
+                      role="status"
+                      data-testid="mock-simulation-notice"
+                    >
+                      <strong className="block font-semibold">Simulation mode</strong>
+                      <span>No physical braille display is receiving output.</span>
+                    </div>
+                  ) : bridgeCaps.brltty && bridgeCaps.cellCount === 0 ? (
+                    <div
+                      className="p-3 bg-amber-950/40 border border-amber-800/80 rounded-lg text-amber-200 text-xs"
+                      role="status"
+                      data-testid="brltty-no-display-notice"
+                    >
+                      <strong className="block font-semibold">BRLTTY detected</strong>
+                      <span>No braille display connected.</span>
+                    </div>
+                  ) : bridgeCaps.brltty && !bridgeCaps.mock ? (
+                    <div
+                      className="p-3 bg-emerald-950/40 border border-emerald-800/80 rounded-lg text-emerald-200 text-xs"
+                      role="status"
+                      data-testid="physical-display-notice"
+                    >
+                      <strong className="block font-semibold">Physical braille display connected</strong>
+                      <span>Output: BRLTTY &bull; Cells: {bridgeCaps.cellCount} &bull; Dots: {bridgeCaps.dotCount}</span>
+                    </div>
+                  ) : null}
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="bg-surface-2 p-2 rounded border border-surface-border">
+                      <span className="text-stone-400 block">Output Device</span>
+                      <span className="text-white font-semibold truncate block">
+                        {bridgeCaps.deviceName}
+                      </span>
+                    </div>
+                    <div className="bg-surface-2 p-2 rounded border border-surface-border">
+                      <span className="text-stone-400 block">Cells</span>
+                      <span className="text-white font-semibold block">
+                        {bridgeCaps.cellCount} cells
+                      </span>
+                    </div>
+                    <div className="bg-surface-2 p-2 rounded border border-surface-border">
+                      <span className="text-stone-400 block">Dots</span>
+                      <span className="text-white font-semibold block">
+                        {bridgeCaps.dotCount} dots
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                      variant="primary"
+                      onClick={handleSendBridgeText}
+                      aria-label="Send current text to connected companion display"
+                      data-testid="send-to-companion-btn"
+                    >
+                      Send to Display
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      onClick={handleClearBridge}
+                      aria-label="Clear all pins on companion display"
+                      data-testid="clear-companion-display-btn"
+                    >
+                      Clear Display
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      onClick={handleDisconnectCompanion}
+                      aria-label="Disconnect local companion bridge"
+                      data-testid="disconnect-companion-btn"
+                    >
+                      Disconnect
+                    </Button>
+                  </div>
+                </div>
+              ) : bridgeState === "pairing" ? (
+                <div className="space-y-3 bg-surface-2 p-3 rounded-xl border border-amber-800/60" data-testid="bridge-pairing-panel">
+                  <p className="text-xs text-amber-200 m-0">
+                    Pairing Required: Enter the pairing token shown in your local companion terminal to authorize this browser session.
+                  </p>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <label htmlFor="bridge-token-input" className="sr-only">
+                      Companion Pairing Token
+                    </label>
+                    <input
+                      id="bridge-token-input"
+                      type="text"
+                      value={tokenInput}
+                      onChange={(e) => setTokenInput(e.target.value)}
+                      placeholder="Paste pairing token..."
+                      className="flex-1 bg-surface-3 text-white text-xs border border-surface-border rounded-lg px-3 py-2 min-h-touch focus:ring-2 focus:ring-primary-400 focus:outline-none"
+                      data-testid="bridge-token-input"
+                    />
+                    <Button
+                      variant="primary"
+                      onClick={handleConfirmPairing}
+                      disabled={!tokenInput.trim()}
+                      data-testid="confirm-pairing-btn"
+                    >
+                      Confirm Pairing
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      onClick={handleDisconnectCompanion}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                  {bridgeError && (
+                    <p className="text-xs text-rose-400 m-0" role="alert">
+                      {bridgeError}
+                    </p>
+                  )}
+                </div>
+              ) : bridgeState === "connecting" || bridgeState === "reconnecting" ? (
+                <div className="flex items-center justify-between gap-3 text-xs text-stone-300">
+                  <span>
+                    {bridgeState === "connecting"
+                      ? "Connecting to local companion on ws://127.0.0.1:8765..."
+                      : `Connection lost. Retrying (attempt ${reconnectAttempts} of 3)...`}
+                  </span>
+                  <Button variant="ghost" onClick={handleDisconnectCompanion}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs text-stone-400 m-0">
+                    Stream output directly to BRLTTY or a connected physical braille display via the local companion service (runs on 127.0.0.1:8765).
+                  </p>
+                  {bridgeError && (
+                    <p className="text-xs text-rose-400 m-0" role="alert">
+                      {bridgeError}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      onClick={handleConnectCompanion}
+                      aria-label="Connect to isVision local OS companion daemon"
+                      data-testid="connect-companion-btn"
+                    >
+                      Connect Companion
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </section>
           </div>
 
           {/* Right column: Braille Preview, Dot Cells, Output */}
@@ -817,12 +1215,20 @@ export default function TactileOutputPage() {
       </div>
 
       <div className="fixed bottom-above-nav left-0 right-0 bg-surface-0/95 backdrop-blur border-t border-surface-border px-4 py-3">
-        <div className="max-w-3xl mx-auto grid grid-cols-3 gap-2">
+        <div className="max-w-3xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2">
           <Button variant="secondary" onClick={copyFrames} aria-keyshortcuts="C">
             Copy (C)
           </Button>
           <Button variant="secondary" onClick={saveFrames} aria-keyshortcuts="S">
             <IconUpload className="w-5 h-5 inline mr-1" /> Save (S)
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={exportBrf}
+            data-testid="tactile-export-brf"
+            aria-label="Export standard BRF braille file"
+          >
+            Export .brf
           </Button>
           <Button
             onClick={sendSerial}

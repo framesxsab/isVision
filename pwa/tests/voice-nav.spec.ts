@@ -12,6 +12,7 @@
 // the engine uses to resolve (see SpeechRecognition.ts).
 
 import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 /** Inject a fake Web Speech API that "hears" one utterance per start(). */
 function mockSpeechRecognition(page: Page, transcriptForSession: string[]) {
@@ -142,5 +143,83 @@ test.describe("Voice Navigation", () => {
 
     await page.getByRole("button", { name: "Dismiss" }).click();
     await expect(banner).toHaveCount(0);
+  });
+
+  test("shows accessible Local / Manual Command Input fallback when SpeechRecognition is unsupported and passes axe-core", async ({
+    page,
+  }) => {
+    await removeSpeechRecognition(page);
+    await page.goto("/voice-nav");
+    await page.waitForLoadState("networkidle");
+
+    const fallback = page.getByTestId("local-command-fallback");
+    await expect(fallback).toBeVisible();
+
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(results.violations).toEqual([]);
+
+    await page.getByTestId("quick-command-triggers").getByRole("button", { name: "Help" }).click();
+    await expect(page.getByTestId("local-command-feedback")).toContainText("Available commands.");
+
+    await page.getByLabel("Type a command").fill("open shortcuts");
+    await page.getByRole("button", { name: "Run command" }).click();
+    await expect(page).toHaveURL(/\/shortcuts$/, { timeout: 5_000 });
+  });
+
+  test("runs local commands offline with aria-live polite feedback, zero speech overlap in screenReaderMode, and 0 axe-core violations", async ({
+    page,
+    context,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "isvisible-settings",
+        JSON.stringify({
+          state: { onboardingComplete: true, screenReaderMode: true },
+          version: 9,
+        })
+      );
+      (window as unknown as { __ttsCalls?: number }).__ttsCalls = 0;
+      if (window.speechSynthesis) {
+        window.speechSynthesis.speak = () => {
+          const win = window as unknown as { __ttsCalls: number };
+          win.__ttsCalls += 1;
+        };
+      }
+    });
+
+    await page.goto("/voice-nav");
+    await page.waitForLoadState("networkidle");
+
+    await context.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+
+    try {
+      const fallback = page.getByTestId("local-command-fallback");
+      await expect(fallback).toBeVisible();
+
+      await page.getByLabel("Type a command").fill("stop speech");
+      await page.getByRole("button", { name: "Run command" }).click();
+      await expect(page.getByTestId("local-command-feedback")).toContainText("Speech stopped.");
+
+      await page.getByLabel("Type a command").fill("unknown phrase xyz");
+      await page.getByRole("button", { name: "Run command" }).click();
+      await expect(page.getByTestId("local-command-feedback")).toContainText(
+        "No matching local command"
+      );
+
+      const ttsCalls = await page.evaluate(
+        () => (window as unknown as { __ttsCalls?: number }).__ttsCalls ?? 0
+      );
+      expect(ttsCalls).toBe(0);
+
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+        .analyze();
+      expect(results.violations).toEqual([]);
+    } finally {
+      await context.setOffline(false);
+    }
   });
 });

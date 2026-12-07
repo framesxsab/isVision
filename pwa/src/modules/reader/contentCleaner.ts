@@ -5,6 +5,7 @@
  */
 
 import DOMPurify from "dompurify";
+import { createDocumentFromHtml, type AccessibleDocument } from "@/core/document/AccessibleDocument";
 
 // http(s), mailto, tel, and same-document fragments. No javascript:, data:,
 // vbscript:, or other dynamic schemes.
@@ -16,6 +17,7 @@ export function cleanContent(html: string, baseUrl?: string): {
   content: string;
   textContent: string;
   headings: Array<{ level: number; text: string; id: string }>;
+  document: AccessibleDocument;
 } {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html, "text/html");
@@ -29,7 +31,6 @@ export function cleanContent(html: string, baseUrl?: string): {
     "object",
     "embed",
     "svg",
-    "math",
     "base",
     "link",
     "meta",
@@ -105,10 +106,17 @@ export function cleanContent(html: string, baseUrl?: string): {
   }
 
   const safeHtml = DOMPurify.sanitize(article.innerHTML, {
-    USE_PROFILES: { html: true },
+    USE_PROFILES: { html: true, mathMl: true },
     FORBID_TAGS: ["form", "iframe", "object", "embed", "input", "textarea", "select", "button", "style", "link"],
-    FORBID_ATTR: ["style", "srcdoc", "formaction", "ping", "role", "tabindex"],
+    FORBID_ATTR: ["style", "srcdoc", "formaction", "ping"],
+    ADD_ATTR: ["data-latex", "role", "scope", "colspan", "rowspan"],
     ALLOWED_URI_REGEXP: SAFE_URI,
+  });
+
+  const accessibleDoc = createDocumentFromHtml(safeHtml, {
+    title,
+    baseUrl,
+    sourceType: "reader",
   });
 
   return {
@@ -116,6 +124,7 @@ export function cleanContent(html: string, baseUrl?: string): {
     content: safeHtml,
     textContent: article.textContent?.trim() ?? "",
     headings,
+    document: accessibleDoc,
   };
 }
 

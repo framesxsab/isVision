@@ -13,6 +13,8 @@ import type { LiblouisTableId } from "@/modules/tactile-output/liblouisAdapter";
 
 export type Status = "cached" | "missing" | "unknown";
 
+export type ServiceWorkerState = "active" | "waiting" | "installing" | "none" | "unknown";
+
 export interface ReadinessReport {
   appShell: Status;
   liblouisRuntime: Status;
@@ -20,6 +22,12 @@ export interface ReadinessReport {
   checkedAt: number;
   /** True when the Cache Storage API itself is missing (no SW context). */
   cacheApiAvailable: boolean;
+  /** Current service worker lifecycle state. */
+  serviceWorkerState: ServiceWorkerState;
+  /** Estimated cache storage usage in KB, or null if unavailable. */
+  estimatedStorageKB: number | null;
+  /** Timestamp of last known online state from sessionStorage, or null. */
+  lastOnlineAt: number | null;
 }
 
 const tableUrl = (file: string) => `/tables/${file}`;
@@ -67,6 +75,41 @@ export const LIBLOUIS_TABLE_DEPENDENCIES: Record<LiblouisTableId, readonly strin
     "countries.cti",
     "litdigits6Dots.uti",
     "de-g2-core.cti",
+  ].map(tableUrl),
+  "en-comp8": [
+    "unicode.dis",
+    "en-us-comp8.ctb",
+    "loweredDigits6Dots.uti",
+    "latinLetterDef8Dots.uti",
+  ].map(tableUrl),
+  "es-g1": [
+    "unicode.dis",
+    "es-g1.ctb",
+    "es-chardefs.cti",
+    "latinLetterDef6Dots.uti",
+    "loweredDigits6Dots.uti",
+    "braille-patterns.cti",
+    "es-translation.cti",
+    "litdigits6Dots.uti",
+  ].map(tableUrl),
+  "hi-g1": [
+    "unicode.dis",
+    "hi-in-g1.utb",
+    "devanagari.cti",
+    "braille-patterns.cti",
+    "en-in-g1.ctb",
+    "chardefs.cti",
+    "loweredDigits6Dots.uti",
+    "latinLetterDef8Dots.uti",
+    "litdigits6Dots.uti",
+  ].map(tableUrl),
+  nemeth: [
+    "unicode.dis",
+    "nemeth.ctb",
+    "chardefs.cti",
+    "loweredDigits6Dots.uti",
+    "latinLetterDef8Dots.uti",
+    "nemethdefs.cti",
   ].map(tableUrl),
 };
 
@@ -140,10 +183,12 @@ export async function checkReadiness(
 ): Promise<ReadinessReport> {
   const cacheApiAvailable = Boolean(getCaches());
 
-  const [appShell, liblouisRuntime, tableResults] = await Promise.all([
+  const [appShell, liblouisRuntime, tableResults, serviceWorkerState, estimatedStorageKB] = await Promise.all([
     checkAppShell(),
     checkLiblouisRuntime(),
     Promise.all(languages.map(async (lang) => [lang, await checkTable(lang)] as const)),
+    probeServiceWorkerState(),
+    probeStorageEstimate(),
   ]);
 
   const tables: Partial<Record<LiblouisTableId, Status>> = {};
@@ -151,12 +196,17 @@ export async function checkReadiness(
     tables[lang] = status;
   }
 
+  const lastOnlineAt = readLastOnlineAt();
+
   return {
     appShell,
     liblouisRuntime,
     tables,
     checkedAt: Date.now(),
     cacheApiAvailable,
+    serviceWorkerState,
+    estimatedStorageKB,
+    lastOnlineAt,
   };
 }
 
@@ -178,4 +228,49 @@ export const LANGUAGE_LABELS: Record<LiblouisTableId, string> = {
   "en-g1": "English UEB (Grade 1)",
   "fr-g2": "Français",
   "de-g2": "Deutsch",
+  "en-comp8": "8-Dot Computer Braille",
+  "es-g1": "Español",
+  "hi-g1": "हिन्दी (Hindi)",
+  nemeth: "Nemeth Math",
 };
+
+// --- Phase 7 additions: SW state, storage estimate, lastOnlineAt ---
+
+async function probeServiceWorkerState(): Promise<ServiceWorkerState> {
+  const sw = typeof navigator !== "undefined"
+    ? (navigator as Navigator & { serviceWorker?: ServiceWorkerContainer }).serviceWorker
+    : undefined;
+  if (!sw) return "unknown";
+  try {
+    const reg = await sw.getRegistration();
+    if (!reg) return "none";
+    if (reg.active) return "active";
+    if (reg.waiting) return "waiting";
+    if (reg.installing) return "installing";
+    return "none";
+  } catch {
+    return "unknown";
+  }
+}
+
+async function probeStorageEstimate(): Promise<number | null> {
+  const storage = typeof navigator !== "undefined"
+    ? (navigator as Navigator & { storage?: StorageManager }).storage
+    : undefined;
+  if (!storage?.estimate) return null;
+  try {
+    const est = await storage.estimate();
+    return est.usage != null ? Math.round(est.usage / 1024) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readLastOnlineAt(): number | null {
+  try {
+    const raw = sessionStorage.getItem("isvisible.lastOnlineAt");
+    return raw ? Number(raw) : null;
+  } catch {
+    return null;
+  }
+}

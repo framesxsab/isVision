@@ -11,6 +11,8 @@ import { VoiceFab } from "@/components/VoiceFab";
 import { useSettingsStore } from "@/core/store/settingsStore";
 import { useRouteAnnounce } from "@/core/hooks/useRouteAnnounce";
 import { useGlobalVoiceHotkey } from "@/core/hooks/useGlobalVoiceHotkey";
+import { useScreenReaderModeHotkey } from "@/core/hooks/useScreenReaderModeHotkey";
+import { useDesktopGlobalShortcuts } from "@/core/hooks/useDesktopGlobalShortcuts";
 import { useDarkModeSync } from "@/core/hooks/useDarkModeSync";
 
 // Lazy-loaded module pages — each splits into its own chunk
@@ -59,6 +61,12 @@ export default function App() {
 
   // F6 global hotkey to activate voice commands from any page
   useGlobalVoiceHotkey();
+
+  // Alt+Shift+S global hotkey to toggle Screen Reader Mode
+  useScreenReaderModeHotkey();
+
+  // System-wide desktop global shortcuts (no-op in browser/PWA mode)
+  useDesktopGlobalShortcuts();
 
   // Sync high contrast with OS prefers-color-scheme
   useDarkModeSync();

@@ -5,9 +5,12 @@ import {
   buildIntentAllowedNames,
   buildIntentSystemPrompt,
   buildIntentUserPrompt,
+  buildJevIntentQuestions,
   parseIntentModelResult,
+  parseJevIntentResponse,
   sanitizeIntentCatalog,
-} from "../functions/_shared/intent.js";
+import { callTypeSafe } from "../functions/_shared/typesafe.js";
+import { executeVisionTriage } from "../functions/_shared/visionTriage.js";
 
 // One JSON line per event so logs are grep-able and ingestable by any log
 // aggregator (Cloud Run, Datadog, Loki, etc.). Levels follow the standard
@@ -29,7 +32,12 @@ function log(level, msg, fields = {}) {
   );
 }
 
-const NVIDIA_API_BASE = "https://integrate.api.nvidia.com/v1";
+const NVIDIA_API_BASE = process.env.NVIDIA_API_BASE ?? "https://integrate.api.nvidia.com/v1";
+const LOCAL_AI_BASE = (process.env.LOCAL_AI_BASE_URL ?? "http://127.0.0.1:11434/v1").replace(/\/+$/, "");
+const USE_LOCAL_AI = process.env.USE_LOCAL_AI === "true" || process.env.USE_LOCAL_AI === "1";
+const LOCAL_VISION_MODEL = process.env.LOCAL_VISION_MODEL ?? "liquid/lfm3-omni-2b";
+const LOCAL_INTENT_MODEL = process.env.LOCAL_INTENT_MODEL ?? "liquid/lfm3-omni-2b";
+const LOCAL_AI_API_KEY = process.env.LOCAL_AI_API_KEY ?? "local";
 const PORT = Number.parseInt(process.env.PORT ?? "8787", 10);
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = Number.parseInt(process.env.UPSTREAM_TIMEOUT_MS ?? "30000", 10);
@@ -175,16 +183,17 @@ function readJson(req) {
   });
 }
 
-async function callNvidiaAPI(model, messages, apiKey, maxTokens = 1024) {
+async function callChatCompletionsAPI(baseUrl, model, messages, apiKey, maxTokens = 1024) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   try {
-    const response = await fetch(`${NVIDIA_API_BASE}/chat/completions`, {
+    const headers = { "Content-Type": "application/json" };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers,
       body: JSON.stringify({
         model,
         messages,
@@ -195,8 +204,8 @@ async function callNvidiaAPI(model, messages, apiKey, maxTokens = 1024) {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`NVIDIA API error (${response.status}): ${errorText}`);
+      const errorText = await response.text().catch(() => "");
+      throw new Error(`Inference API error (${response.status}): ${errorText}`);
     }
 
     const data = await response.json();
@@ -211,10 +220,24 @@ async function callNvidiaAPI(model, messages, apiKey, maxTokens = 1024) {
   }
 }
 
+async function callNvidiaAPI(model, messages, apiKey, maxTokens = 1024) {
+  return callChatCompletionsAPI(NVIDIA_API_BASE, model, messages, apiKey, maxTokens);
+}
+
 async function describeImage(req, res, origin) {
-  const apiKey = process.env.NVIDIA_VISION_API_KEY;
-  if (!apiKey) {
-    sendJson(res, 500, { error: "Vision API key is not configured on the server." }, origin);
+  const useLocal = USE_LOCAL_AI || (!process.env.NVIDIA_VISION_API_KEY && Boolean(process.env.LOCAL_AI_BASE_URL));
+  const nvidiaKey = process.env.NVIDIA_VISION_API_KEY;
+
+  if (!useLocal && !nvidiaKey) {
+    sendJson(
+      res,
+      500,
+      {
+        error:
+          "Vision service is not configured. Set USE_LOCAL_AI=true / LOCAL_AI_BASE_URL (for Liquid AI LFM3-Omni-2B) or NVIDIA_VISION_API_KEY on the server.",
+      },
+      origin
+    );
     return;
   }
 
@@ -227,37 +250,67 @@ async function describeImage(req, res, origin) {
   const systemPrompt =
     "You are a visual assistant for a blind user. Describe the image in detail, focusing on text content, people, objects, spatial layout, colors, and safety-relevant information. Be concise and start with the most important information.";
 
-  const description = await callNvidiaAPI(
-    process.env.NVIDIA_VISION_MODEL ?? "meta/llama-4-maverick-17b-128e-instruct",
-    [
-      { role: "system", content: systemPrompt },
-      {
-        role: "user",
-        content: [
-          {
-            type: "image_url",
-            image_url: { url: `data:image/jpeg;base64,${base64Image}` },
-          },
-          {
-            type: "text",
-            text:
-              typeof context === "string" && context.trim()
-                ? context
-                : "Describe this image for a blind user.",
-          },
-        ],
-      },
-    ],
-    apiKey,
-    1024
-  );
+  const messages = [
+    { role: "system", content: systemPrompt },
+    {
+      role: "user",
+      content: [
+        {
+          type: "image_url",
+          image_url: { url: `data:image/jpeg;base64,${base64Image}` },
+        },
+        {
+          type: "text",
+          text:
+            typeof context === "string" && context.trim()
+              ? context
+              : "Describe this image for a blind user.",
+        },
+      ],
+    },
+  ];
 
-  sendJson(res, 200, { description }, origin);
+  // 1. Local LFM3-Omni-2B path (fast, zero cloud round-trip, runs on local GPU/VRAM)
+  if (useLocal) {
+    try {
+      const description = await callChatCompletionsAPI(
+        LOCAL_AI_BASE,
+        LOCAL_VISION_MODEL,
+        messages,
+        LOCAL_AI_API_KEY,
+        1024
+      );
+      sendJson(res, 200, { description, provider: "liquid-lfm3-omni-local" }, origin);
+      return;
+    } catch (err) {
+      log("warn", "local_vision_failed", { error: err.message, fallbackToNvidia: Boolean(nvidiaKey) });
+      if (!nvidiaKey) {
+        sendJson(res, 502, { error: `Local AI vision service error: ${err.message}` }, origin);
+        return;
+      }
+    }
+  }
+
+  // 2. Cloud NVIDIA fallback / primary
+  try {
+    const description = await callNvidiaAPI(
+      process.env.NVIDIA_VISION_MODEL ?? "meta/llama-4-maverick-17b-128e-instruct",
+      messages,
+      nvidiaKey,
+      1024
+    );
+    sendJson(res, 200, { description, provider: "nvidia-cloud" }, origin);
+  } catch (err) {
+    sendJson(res, 502, { error: err.message || "Upstream vision service error." }, origin);
+  }
 }
 
 async function parseIntent(req, res, origin) {
-  const apiKey = process.env.NVIDIA_API_KEY;
-  if (!apiKey) {
+  const typeSafeKey = process.env.TYPESAFE_API_KEY ?? process.env.TYPE_SAFE_JEV;
+  const nvidiaKey = process.env.NVIDIA_API_KEY;
+  const useLocal = USE_LOCAL_AI || (!typeSafeKey && !nvidiaKey && Boolean(process.env.LOCAL_AI_BASE_URL));
+
+  if (!useLocal && !typeSafeKey && !nvidiaKey) {
     sendJson(res, 200, { command: null, confidence: 0 }, origin);
     return;
   }
@@ -271,17 +324,91 @@ async function parseIntent(req, res, origin) {
   const catalog = sanitizeIntentCatalog(commandCatalog, availableCommands);
   const allowedNames = buildIntentAllowedNames(catalog, availableCommands);
 
-  const result = await callNvidiaAPI(
-    process.env.NVIDIA_INTENT_MODEL ?? "meta/llama-3.1-8b-instruct",
-    [
-      { role: "system", content: buildIntentSystemPrompt(catalog, availableCommands) },
-      { role: "user", content: buildIntentUserPrompt(transcript, alternatives) },
-    ],
-    apiKey,
-    100
-  );
+  // 1. Local LFM3-Omni-2B path (fast, on-device, private)
+  if (useLocal) {
+    try {
+      const result = await callChatCompletionsAPI(
+        LOCAL_AI_BASE,
+        LOCAL_INTENT_MODEL,
+        [
+          { role: "system", content: buildIntentSystemPrompt(catalog, availableCommands) },
+          { role: "user", content: buildIntentUserPrompt(transcript, alternatives) },
+        ],
+        LOCAL_AI_API_KEY,
+        100
+      );
+      sendJson(res, 200, parseIntentModelResult(result, allowedNames), origin);
+      return;
+    } catch (err) {
+      log("warn", "local_intent_failed", { error: err.message });
+      if (!typeSafeKey && !nvidiaKey) {
+        sendJson(res, 200, { command: null, confidence: 0 }, origin);
+        return;
+      }
+    }
+  }
 
-  sendJson(res, 200, parseIntentModelResult(result, allowedNames), origin);
+  // 2. Fast path: TypeSafe Jev System One model
+  if (typeSafeKey) {
+    try {
+      const questions = buildJevIntentQuestions(catalog, availableCommands);
+      const state = Array.isArray(alternatives) && alternatives.length > 0
+        ? `Spoken input: "${transcript}". Alternative speech recognition guesses: ${alternatives.join(", ")}`
+        : `Spoken input: "${transcript}"`;
+
+      const jevResult = await callTypeSafe(typeSafeKey, state, questions, {
+        model: process.env.TYPESAFE_MODEL ?? "jev-latest",
+      });
+
+      const parsed = parseJevIntentResponse(jevResult, allowedNames);
+      sendJson(res, 200, parsed, origin);
+      return;
+    } catch (err) {
+      log("warn", "jev_intent_failed", { error: err.message });
+      if (!nvidiaKey) {
+        sendJson(res, 200, { command: null, confidence: 0 }, origin);
+        return;
+      }
+    }
+  }
+
+  // 3. Fallback path: NVIDIA generative LLM
+  try {
+    const result = await callNvidiaAPI(
+      process.env.NVIDIA_INTENT_MODEL ?? "meta/llama-3.1-8b-instruct",
+      [
+        { role: "system", content: buildIntentSystemPrompt(catalog, availableCommands) },
+        { role: "user", content: buildIntentUserPrompt(transcript, alternatives) },
+      ],
+      nvidiaKey,
+      100
+    );
+
+    sendJson(res, 200, parseIntentModelResult(result, allowedNames), origin);
+  } catch (err) {
+    log("error", "nvidia_intent_failed", { error: err.message });
+    sendJson(res, 200, { command: null, confidence: 0 }, origin);
+  }
+}
+
+async function triageVision(req, res, origin) {
+  const typeSafeKey = process.env.TYPESAFE_API_KEY ?? process.env.TYPE_SAFE_JEV;
+
+  const { description, mode, source } = await readJson(req);
+  if (typeof description !== "string" || !description.trim()) {
+    sendJson(res, 400, { error: "description is required." }, origin);
+    return;
+  }
+
+  const triage = await executeVisionTriage({
+    apiKey: typeSafeKey,
+    description,
+    mode,
+    source,
+    model: process.env.TYPESAFE_MODEL ?? "jev-latest",
+  });
+
+  sendJson(res, 200, triage, origin);
 }
 
 // --- SSRF-safe URL fetcher (used by /api/reader/fetch) -----------------------
@@ -487,8 +614,19 @@ const server = http.createServer(async (req, res) => {
 
     // Health check — unauthenticated, ungated. For orchestrators.
     if (req.method === "GET" && req.url === "/healthz") {
+      const isLocalVision = USE_LOCAL_AI || (!process.env.NVIDIA_VISION_API_KEY && Boolean(process.env.LOCAL_AI_BASE_URL));
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ ok: true }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          ai: {
+            mode: isLocalVision ? "local" : "cloud",
+            visionModel: isLocalVision
+              ? LOCAL_VISION_MODEL
+              : (process.env.NVIDIA_VISION_MODEL ?? "meta/llama-4-maverick-17b-128e-instruct"),
+          },
+        })
+      );
       return;
     }
 
@@ -512,6 +650,31 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (req.method === "GET" && req.url === "/api/ai/status") {
+      const isLocalVision = USE_LOCAL_AI || (!process.env.NVIDIA_VISION_API_KEY && Boolean(process.env.LOCAL_AI_BASE_URL));
+      const isLocalIntent = USE_LOCAL_AI || (!process.env.NVIDIA_API_KEY && Boolean(process.env.LOCAL_AI_BASE_URL));
+      sendJson(
+        res,
+        200,
+        {
+          localAIEnabled: USE_LOCAL_AI || Boolean(process.env.LOCAL_AI_BASE_URL),
+          localEndpoint: LOCAL_AI_BASE,
+          vision: {
+            provider: isLocalVision ? "liquid-lfm3-omni-local" : (process.env.NVIDIA_VISION_API_KEY ? "nvidia-cloud" : "none"),
+            model: isLocalVision ? LOCAL_VISION_MODEL : (process.env.NVIDIA_VISION_MODEL ?? "meta/llama-4-maverick-17b-128e-instruct"),
+          },
+          intent: {
+            provider: isLocalIntent
+              ? "liquid-lfm3-omni-local"
+              : (process.env.TYPESAFE_API_KEY ? "typesafe" : (process.env.NVIDIA_API_KEY ? "nvidia-cloud" : "none")),
+            model: isLocalIntent ? LOCAL_INTENT_MODEL : (process.env.NVIDIA_INTENT_MODEL ?? "meta/llama-3.1-8b-instruct"),
+          },
+        },
+        origin
+      );
+      return;
+    }
+
     if (req.method === "POST" && req.url === "/api/vision/describe") {
       await describeImage(req, res, origin);
       return;
@@ -519,6 +682,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && req.url === "/api/voice/intent") {
       await parseIntent(req, res, origin);
+      return;
+    }
+
+    if (req.method === "POST" && req.url === "/api/vision/triage") {
+      await triageVision(req, res, origin);
       return;
     }
 

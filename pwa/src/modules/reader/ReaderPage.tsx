@@ -1,6 +1,13 @@
 /**
- * ReaderPage — Paste a URL, read it accessibly.
- * URL input at top, article content in center, reading controls at bottom.
+ * ReaderPage — Structured Accessible Reader for Web & Technical Documents.
+ *
+ * Implements Phase 5 of the isVision Production Engineering Master Instructions:
+ * - Semantic block-based rendering (AccessibleBlockRenderer) preserving technical
+ *   semantics across headings, code blocks, terminal outputs, tables, and math.
+ * - Hierarchical navigation (headings, code lines with indentation, table cells/rows).
+ * - Verbosity (concise, standard, detailed) and Code Speech (natural, detailed) controls.
+ * - Structured handoffs to Tactile Lab (current block, whole document, or selection)
+ *   preserving indentation and recommending Grade 1 Computer Braille.
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -8,7 +15,6 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useReader } from "./useReader";
 import {
   estimateReadingMinutes,
-  READER_SPEED_PRESETS,
 } from "./readingHelpers";
 import { Button } from "@/components/Button";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
@@ -20,7 +26,6 @@ import {
   IconPause,
   IconSkipForward,
   IconSkipBack,
-  IconRefresh,
 } from "@/components/Icons";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { useSettingsStore } from "@/core/store/settingsStore";
@@ -33,8 +38,32 @@ import {
   type VoiceAction,
 } from "@/modules/voice-nav/voiceActions";
 
+import type { AccessibleDocument, ReaderVerbosity, CodeSpeechMode } from "@/core/document/AccessibleDocument";
+import { createAccessibleDocument } from "@/core/document/AccessibleDocument";
+import { mathNodeToSpeech } from "@/core/document/mathAst";
+import { AccessibleBlockRenderer } from "./AccessibleBlockRenderer";
+import { bridgeClient } from "@/core/bridge/bridgeClient";
+import { useBridgeStore } from "@/core/bridge/bridgeStore";
+import {
+  FILE_INPUT_ACCEPT,
+  getFileExtension,
+  importLocalFile,
+  parseFileBuffer,
+  stripFileExtension,
+} from "@/core/document/fileImporter";
+import {
+  addLibraryBookmark,
+  createLibraryDocumentId,
+  deleteLibraryDocument,
+  listLibraryDocuments,
+  removeLibraryBookmark,
+  saveLibraryDocument,
+  updateLibraryPosition,
+  type SavedLibraryDocument,
+} from "./readerLibrary";
+
 interface PreloadState {
-  preload?: { title: string; text: string; source: string };
+  preload?: { title: string; text: string; source: string; document?: AccessibleDocument };
   resume?: { url: string; chunkIndex: number };
 }
 
@@ -48,26 +77,30 @@ function isInteractiveShortcutTarget(target: EventTarget | null): boolean {
   );
 }
 
-function Kbd({ children }: { children: React.ReactNode }) {
-  return (
-    <kbd className="inline-block px-1.5 py-0.5 rounded border border-surface-border bg-surface-2 text-stone-100 font-mono text-[11px] leading-none">
-      {children}
-    </kbd>
-  );
-}
-
 export default function ReaderPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [urlInput, setUrlInput] = useState("");
   const articleRef = useRef<HTMLElement | null>(null);
-  // Text the user has highlighted inside the article. Empty when no
-  // selection or the selection sits outside the article body. Drives the
-  // visibility of the "Send selection to Tactile Lab" handoff.
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedText, setSelectedText] = useState("");
+  const [libraryDocs, setLibraryDocs] = useState<SavedLibraryDocument[]>([]);
+  const [activeLibraryId, setActiveLibraryId] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [pendingScannedPdf, setPendingScannedPdf] = useState<{
+    bytes: Uint8Array;
+    title: string;
+    fileName: string;
+    pageCount: number;
+  } | null>(null);
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrProgressText, setOcrProgressText] = useState("");
+  const ocrAbortRef = useRef<AbortController | null>(null);
   const announce = useAnnounce();
+
   const fontSize = useSettingsStore((s) => s.fontSize);
-  const highContrast = useSettingsStore((s) => s.highContrast);
   const speechRate = useSettingsStore((s) => s.speechRate);
   const setSpeechRate = useSettingsStore((s) => s.setSpeechRate);
   const speechRateRef = useRef(speechRate);
@@ -76,31 +109,62 @@ export default function ReaderPage() {
   const {
     url,
     title,
-    htmlContent,
+    document: doc,
     headings,
     chunks,
-    currentChunk,
+    currentChunk: _currentChunk,
+    currentBlockIndex,
+    currentLineIndex,
+    currentRowIndex,
+    currentColIndex,
+    activeUnit,
+    verbosity,
+    codeSpeechMode,
     isReading,
     isPaused,
     isLoading,
     error,
     sentenceMode,
-    currentSentenceIndex,
-    currentSentences,
+    currentSentenceIndex: _currentSentenceIndex,
+    currentSentences: _currentSentences,
+    mathPath,
+    activeMathNode,
+    mathBreadcrumb,
+    canMathZoomIn,
+    canMathStepOut,
+    hasMathPrevSibling,
+    hasMathNextSibling,
     loadUrl,
     loadContent,
+    loadDocument,
     play,
     pause,
     togglePlayPause,
-    nextChunk,
-    prevChunk,
-    repeatChunk,
-    restart,
+    nextBlock,
+    prevBlock,
+    nextHeading,
+    prevHeading,
+    nextLine,
+    prevLine,
+    nextCell,
+    prevCell,
+    nextRow,
+    prevRow,
+    mathZoomIn,
+    mathStepOut,
+    mathNextSibling,
+    mathPrevSibling,
+    repeatCurrent,
+    selectBlock,
+    restart: _restart,
     jumpToHeading,
     nextSentence,
     prevSentence,
     toggleSentenceMode,
+    setVerbosity,
+    setCodeSpeechMode,
   } = useReader();
+
   const setLastSession = useSettingsStore((s) => s.setLastSession);
 
   const [headingFilter, setHeadingFilter] = useState("");
@@ -121,70 +185,52 @@ export default function ReaderPage() {
       ? "less than 1 min"
       : `${Math.max(1, Math.round(readingMinutes))} min`;
 
-  const applySpeedPreset = useCallback(
-    (rate: number) => {
-      setSpeechRate(rate);
-      speechEngine.setRate(rate);
-      announce(`Speed ${rate.toFixed(1)}x`);
-    },
-    [announce, setSpeechRate]
-  );
-
-  // Mirror the loaded URL + paragraph position into the persisted resume
-  // slot. Skip during the initial render and skip if we have no URL (a
-  // preloaded AI Vision blurb has no resume target).
+  // Mirror the loaded URL + position into the persisted resume slot
   useEffect(() => {
     if (!url) return;
     setLastSession({
       route: "/reader",
-      payload: { url, title, chunkIndex: currentChunk, total: chunks.length },
+      payload: { url, title, chunkIndex: currentBlockIndex, total: doc?.blocks.length ?? chunks.length },
       updatedAt: Date.now(),
     });
-  }, [url, title, currentChunk, chunks.length, setLastSession]);
+  }, [url, title, currentBlockIndex, doc?.blocks.length, chunks.length, setLastSession]);
 
-  // Pick up text handed off from another module (today: AI Vision) or a
-  // resume-on-launch payload from HomePage. Clear route state after
-  // consuming so refresh / back-nav don't replay it.
+  // Pick up text handed off from another module (AI Vision, HomePage resume, etc.)
   useEffect(() => {
     const state = location.state as PreloadState | null;
-    if (state?.preload?.text) {
+    if (state?.preload) {
       const p = state.preload;
-      loadContent(p.title || `From ${p.source}`, `<p>${escapeHtml(p.text)}</p>`);
+      if (p.document) {
+        loadDocument(p.document, "");
+      } else if (p.text) {
+        loadContent(p.title || `From ${p.source}`, p.text);
+      }
       announce(`Loaded text from ${p.source}`);
       speechEngine.interrupt(`Loaded text from ${p.source}. Tap play to read it aloud.`);
       navigate(location.pathname, { replace: true });
     } else if (state?.resume?.url) {
-      // Resume flow — seed sessionStorage with the persisted chunk index
-      // BEFORE calling loadUrl so the existing resume path inside useReader
-      // picks it up naturally without a second restore step. This is the
-      // cleanest way to bridge cross-session resume (localStorage) into the
-      // in-session position memory (sessionStorage) the Reader already uses.
       const { url: resumeUrl, chunkIndex } = state.resume;
       try {
         sessionStorage.setItem(
           "isvisible.reader.pos:" + resumeUrl,
-          String(chunkIndex)
+          JSON.stringify({ blockIndex: chunkIndex })
         );
       } catch {
-        // ignore — resume just won't restore to the exact paragraph
+        // ignore
       }
       setUrlInput(resumeUrl);
       loadUrl(resumeUrl);
       navigate(location.pathname, { replace: true });
     }
-    // Mount-only effect — captures the initial location.state. Subsequent
-    // route changes shouldn't replay preload/resume.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keyboard navigation shortcuts
   useEffect(() => {
     announce("Accessible Reader is ready. Enter a URL to read.");
-    speechEngine.speak("Accessible Reader. Enter a URL and tap load to read any webpage.");
+    speechEngine.speak("Accessible Reader. Enter a URL and tap load to read any webpage accessibly.");
 
-    // Keyboard shortcuts
     function handleKeyDown(e: KeyboardEvent) {
-      // Alt+Arrow = sentence navigation. Checked before the blanket
-      // modifier bail-out below.
+      // Alt+ArrowLeft/Right = sentence navigation
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         if (e.code === "ArrowRight") {
           e.preventDefault();
@@ -196,7 +242,7 @@ export default function ReaderPage() {
         return;
       }
 
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       if (isInteractiveShortcutTarget(e.target)) return;
 
       switch (e.code) {
@@ -205,12 +251,66 @@ export default function ReaderPage() {
           togglePlayPause();
           break;
         case "ArrowRight":
+        case "BracketRight":
           e.preventDefault();
-          nextChunk();
+          if (activeUnit === "math" && mathPath.length > 0 && e.code === "ArrowRight") {
+            mathNextSibling();
+          } else {
+            nextBlock();
+          }
           break;
         case "ArrowLeft":
+        case "BracketLeft":
           e.preventDefault();
-          prevChunk();
+          if (activeUnit === "math" && mathPath.length > 0 && e.code === "ArrowLeft") {
+            mathPrevSibling();
+          } else {
+            prevBlock();
+          }
+          break;
+        case "Enter":
+          if (activeUnit === "math" && canMathZoomIn) {
+            e.preventDefault();
+            mathZoomIn();
+          }
+          break;
+        case "Backspace":
+          if (activeUnit === "math" && mathPath.length > 0) {
+            e.preventDefault();
+            mathStepOut();
+          }
+          break;
+        case "KeyH":
+          e.preventDefault();
+          if (e.shiftKey) {
+            prevHeading();
+          } else {
+            nextHeading();
+          }
+          break;
+        case "KeyL":
+          if (activeUnit === "code-line") {
+            e.preventDefault();
+            if (e.shiftKey) {
+              prevLine();
+            } else {
+              nextLine();
+            }
+          }
+          break;
+        case "KeyC":
+          if (activeUnit === "table-cell" || activeUnit === "table-row") {
+            e.preventDefault();
+            if (e.shiftKey) {
+              prevCell();
+            } else {
+              nextCell();
+            }
+          }
+          break;
+        case "KeyR":
+          e.preventDefault();
+          repeatCurrent();
           break;
         case "ArrowUp": {
           e.preventDefault();
@@ -246,8 +346,12 @@ export default function ReaderPage() {
         }
         case "Escape":
           e.preventDefault();
-          announce("Going home");
-          navigate("/");
+          if (activeUnit === "math" && mathPath.length > 0) {
+            mathStepOut();
+          } else {
+            announce("Going home");
+            navigate("/");
+          }
           break;
       }
     }
@@ -257,14 +361,29 @@ export default function ReaderPage() {
   }, [
     announce,
     togglePlayPause,
-    nextChunk,
-    prevChunk,
+    nextBlock,
+    prevBlock,
+    nextHeading,
+    prevHeading,
+    nextLine,
+    prevLine,
+    nextCell,
+    prevCell,
+    mathZoomIn,
+    mathStepOut,
+    mathNextSibling,
+    mathPrevSibling,
+    canMathZoomIn,
+    mathPath.length,
+    repeatCurrent,
+    activeUnit,
     setSpeechRate,
     nextSentence,
     prevSentence,
     navigate,
   ]);
 
+  // Voice actions
   useEffect(() => {
     function runReaderVoiceAction(action: VoiceAction | undefined) {
       switch (action) {
@@ -275,10 +394,10 @@ export default function ReaderPage() {
           pause();
           break;
         case "reader_next":
-          nextChunk();
+          nextBlock();
           break;
         case "reader_previous":
-          prevChunk();
+          prevBlock();
           break;
         case "speed_up": {
           const next = changeReaderSpeed(0.2);
@@ -303,14 +422,9 @@ export default function ReaderPage() {
     const pending = takePendingVoiceAction(location.pathname);
     if (pending) runReaderVoiceAction(pending);
     return () => window.removeEventListener(MODULE_VOICE_ACTION_EVENT, handleVoiceAction);
-  }, [announce, location.pathname, nextChunk, pause, play, prevChunk]);
+  }, [announce, location.pathname, nextBlock, pause, play, prevBlock]);
 
-  // Track in-article text selections so the Tactile handoff can offer a
-  // "selected text" mode. We only count selections that actually intersect
-  // the article body — clicking around the toolbar shouldn't surface a
-  // bogus "send selection" CTA. The listener is global because the
-  // selection range can start outside the article (e.g. triple-click that
-  // bleeds into surrounding nodes) and still meaningfully intersect.
+  // Track selection
   useEffect(() => {
     function readSelection() {
       const sel = window.getSelection();
@@ -328,10 +442,6 @@ export default function ReaderPage() {
         setSelectedText("");
         return;
       }
-      // Walk the selection's ranges and see if any of them touches the
-      // article subtree. Range.intersectsNode is the cheapest reliable
-      // check and handles selections that start before / end after the
-      // article container.
       for (let i = 0; i < sel.rangeCount; i++) {
         if (sel.getRangeAt(i).intersectsNode(article)) {
           setSelectedText(text);
@@ -342,13 +452,10 @@ export default function ReaderPage() {
     }
     document.addEventListener("selectionchange", readSelection);
     return () => document.removeEventListener("selectionchange", readSelection);
-  }, [htmlContent]);
+  }, [doc]);
 
   const sendSelectionToTactile = useCallback(() => {
     if (!selectedText) {
-      // The button hides when the selection collapses, but a click can still
-      // land after the selection is cleared (e.g. a stray selectionchange
-      // between render and handler) — say so instead of silently doing nothing.
       announce("No text selected. Select a passage in the article first.");
       speechEngine.interrupt("No text selected. Select a passage in the article first.");
       return;
@@ -358,16 +465,346 @@ export default function ReaderPage() {
     navigate("/tactile-output");
   }, [announce, navigate, selectedText]);
 
+  const sendCurrentBlockToTactile = useCallback(() => {
+    const currentBlock = doc?.blocks[currentBlockIndex];
+    if (currentBlock) {
+      const blockDoc = createAccessibleDocument(
+        { title: `${title} (Section)`, sourceType: "reader" },
+        [currentBlock]
+      );
+      pushTactileHandoff(blockDoc, "Reader (block)");
+      if (useBridgeStore.getState().state === "ready") {
+        const recMode =
+          currentBlock.type === "code" ||
+          currentBlock.type === "terminal_output" ||
+          currentBlock.type === "math"
+            ? "g1"
+            : "g2";
+        bridgeClient.sendBlock({
+          id: currentBlock.id,
+          type: currentBlock.type,
+          text: currentBlock.text,
+          sourceType: "reader",
+          recommendedBrailleMode: recMode,
+          tactileText: currentBlock.text,
+        });
+        speechEngine.interrupt("Streaming section to connected braille display and navigating to Tactile Lab.");
+      } else {
+        speechEngine.interrupt("Sending current section to Tactile Lab.");
+      }
+      navigate("/tactile-output");
+    } else if (doc) {
+      pushTactileHandoff(doc, "Reader");
+      speechEngine.interrupt("Sending document to Tactile Lab.");
+      navigate("/tactile-output");
+    }
+  }, [doc, currentBlockIndex, title, navigate]);
+
+  const sendDocumentToTactile = useCallback(() => {
+    if (doc) {
+      pushTactileHandoff(doc, "Reader");
+      speechEngine.interrupt("Sending entire document to Tactile Lab.");
+      navigate("/tactile-output");
+    }
+  }, [doc, navigate]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (urlInput.trim()) {
-      let url = urlInput.trim();
-      if (!url.startsWith("http")) url = `https://${url}`;
-      loadUrl(url);
+      let u = urlInput.trim();
+      if (!u.startsWith("http")) u = `https://${u}`;
+      setActiveLibraryId(null);
+      setImportError(null);
+      loadUrl(u);
     }
   };
 
-  // Retry prefers the loaded URL, then falls back to the input box.
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const items = await listLibraryDocuments();
+      setLibraryDocs(items);
+    } catch {
+      // Ignore storage read failure
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  // Persist reading position into IndexedDB whenever the active library document advances
+  useEffect(() => {
+    if (!activeLibraryId || !doc) return;
+    let cancelled = false;
+    void updateLibraryPosition(activeLibraryId, {
+      blockIndex: currentBlockIndex,
+      sentenceIndex: _currentSentenceIndex,
+      lineIndex: currentLineIndex,
+      rowIndex: currentRowIndex,
+      colIndex: currentColIndex,
+    }).then((updated) => {
+      if (!cancelled && updated) {
+        setLibraryDocs((prev) =>
+          prev
+            .map((item) => (item.id === updated.id ? updated : item))
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeLibraryId,
+    doc,
+    currentBlockIndex,
+    _currentSentenceIndex,
+    currentLineIndex,
+    currentRowIndex,
+    currentColIndex,
+  ]);
+
+  const handleImportFile = useCallback(
+    async (file: File | null | undefined) => {
+      if (!file) return;
+      setIsImporting(true);
+      setImportError(null);
+      setPendingScannedPdf(null);
+      setOcrProgressText("");
+      try {
+        const ext = getFileExtension(file.name);
+        let pdfBytes: Uint8Array | null = null;
+        let importedDoc: AccessibleDocument;
+        if (ext === "pdf") {
+          const buf = await file.arrayBuffer();
+          pdfBytes = new Uint8Array(buf);
+          importedDoc = await parseFileBuffer(file.name, buf);
+        } else {
+          importedDoc = await importLocalFile(file);
+        }
+
+        const now = Date.now();
+        const docTitle = importedDoc.metadata.title || stripFileExtension(file.name) || file.name;
+        const entry: SavedLibraryDocument = {
+          id: createLibraryDocumentId("file"),
+          title: docTitle,
+          sourceType: "file",
+          fileName: file.name,
+          fileExtension: ext,
+          document: importedDoc,
+          position: { blockIndex: 0, sentenceIndex: 0, updatedAt: now },
+          bookmarks: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        await saveLibraryDocument(entry);
+        setActiveLibraryId(entry.id);
+        loadDocument(importedDoc, "");
+        await refreshLibrary();
+
+        if (importedDoc.metadata.pdfStructure === "scanned" && pdfBytes) {
+          setPendingScannedPdf({
+            bytes: pdfBytes,
+            title: docTitle,
+            fileName: file.name,
+            pageCount: importedDoc.metadata.pageCount ?? 1,
+          });
+          announce(
+            `Scanned PDF detected for ${entry.title}. Run Offline OCR on-device to extract text.`,
+            "polite"
+          );
+        } else if (importedDoc.metadata.pdfStructure === "untagged") {
+          announce(
+            `Imported untagged PDF ${entry.title} with ${importedDoc.blocks.length} sections. Layout and headings may be approximate.`,
+            "polite"
+          );
+        } else {
+          announce(
+            `Imported ${entry.title} with ${importedDoc.blocks.length} structured sections.`,
+            "polite"
+          );
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Could not import this file. Please try a supported document format.";
+        setImportError(msg);
+        announce(msg, "assertive");
+      } finally {
+        setIsImporting(false);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
+        }
+      }
+    },
+    [announce, loadDocument, refreshLibrary]
+  );
+
+  const handleRunPdfOcr = useCallback(async () => {
+    if (!pendingScannedPdf || ocrRunning) return;
+    const abort = new AbortController();
+    ocrAbortRef.current = abort;
+    setOcrRunning(true);
+    setImportError(null);
+    setOcrProgressText("Starting on-device Offline OCR...");
+    announce("Starting on-device Offline OCR.", "polite");
+
+    try {
+      const { runOfflineOcrOnPdf } = await import("@/core/document/pdfImporter");
+      const ocrDoc = await runOfflineOcrOnPdf(pendingScannedPdf.bytes, {
+        title: pendingScannedPdf.title,
+        signal: abort.signal,
+        onProgress: (page, total) => {
+          const msg = `Running Offline OCR: page ${page} of ${total}...`;
+          setOcrProgressText(msg);
+          announce(msg, "polite");
+        },
+      });
+
+      const now = Date.now();
+      const entry: SavedLibraryDocument = {
+        id: activeLibraryId ?? createLibraryDocumentId("pdf-ocr"),
+        title: ocrDoc.metadata.title || pendingScannedPdf.title,
+        sourceType: "file",
+        fileName: pendingScannedPdf.fileName,
+        fileExtension: "pdf",
+        document: ocrDoc,
+        position: { blockIndex: 0, sentenceIndex: 0, updatedAt: now },
+        bookmarks: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveLibraryDocument(entry);
+      setActiveLibraryId(entry.id);
+      loadDocument(ocrDoc, "");
+      await refreshLibrary();
+      setPendingScannedPdf(null);
+      setOcrProgressText("");
+      announce(
+        `Offline OCR complete for ${entry.title}. ${ocrDoc.blocks.length} sections ready.`,
+        "polite"
+      );
+    } catch (err) {
+      if (abort.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        setOcrProgressText("Offline OCR cancelled.");
+        announce("Offline OCR cancelled.", "polite");
+      } else {
+        const msg =
+          err instanceof Error ? err.message : "Offline OCR failed on this PDF.";
+        setImportError(msg);
+        announce(msg, "assertive");
+      }
+    } finally {
+      setOcrRunning(false);
+      if (ocrAbortRef.current === abort) {
+        ocrAbortRef.current = null;
+      }
+    }
+  }, [activeLibraryId, announce, loadDocument, ocrRunning, pendingScannedPdf, refreshLibrary]);
+
+  const handleCancelPdfOcr = useCallback(() => {
+    ocrAbortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      ocrAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleOpenLibraryDocument = useCallback(
+    (entry: SavedLibraryDocument) => {
+      setImportError(null);
+      setActiveLibraryId(entry.id);
+      loadDocument(entry.document, entry.sourceUrl ?? "", entry.position);
+      const posMsg =
+        entry.position.blockIndex > 0
+          ? ` Resumed at section ${entry.position.blockIndex + 1} of ${entry.document.blocks.length}.`
+          : "";
+      announce(`Opened ${entry.title} from library.${posMsg}`, "polite");
+    },
+    [announce, loadDocument]
+  );
+
+  const handleDeleteLibraryDocument = useCallback(
+    async (entry: SavedLibraryDocument) => {
+      await deleteLibraryDocument(entry.id);
+      if (activeLibraryId === entry.id) {
+        setActiveLibraryId(null);
+      }
+      await refreshLibrary();
+      announce(`Deleted ${entry.title} from library.`, "polite");
+    },
+    [activeLibraryId, announce, refreshLibrary]
+  );
+
+  const handleAddBookmark = useCallback(async () => {
+    if (!doc) return;
+    let targetId = activeLibraryId;
+    if (!targetId) {
+      const now = Date.now();
+      const created: SavedLibraryDocument = {
+        id: createLibraryDocumentId("doc"),
+        title: title || doc.metadata.title || "Saved Document",
+        sourceType: doc.metadata.sourceType,
+        sourceUrl: url || undefined,
+        document: doc,
+        position: {
+          blockIndex: currentBlockIndex,
+          sentenceIndex: _currentSentenceIndex,
+          lineIndex: currentLineIndex,
+          rowIndex: currentRowIndex,
+          colIndex: currentColIndex,
+          updatedAt: now,
+        },
+        bookmarks: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveLibraryDocument(created);
+      targetId = created.id;
+      setActiveLibraryId(targetId);
+    }
+
+    const activeBlock = doc.blocks[currentBlockIndex];
+    const snippet = (activeBlock?.text ?? `Section ${currentBlockIndex + 1}`).slice(0, 48);
+    await addLibraryBookmark(targetId, {
+      blockIndex: currentBlockIndex,
+      sentenceIndex: _currentSentenceIndex,
+      label: `Section ${currentBlockIndex + 1}: ${snippet}`,
+    });
+    await refreshLibrary();
+    announce(`Bookmarked section ${currentBlockIndex + 1}.`, "polite");
+  }, [
+    activeLibraryId,
+    announce,
+    currentBlockIndex,
+    currentColIndex,
+    currentLineIndex,
+    currentRowIndex,
+    _currentSentenceIndex,
+    doc,
+    refreshLibrary,
+    title,
+    url,
+  ]);
+
+  const handleRemoveBookmark = useCallback(
+    async (bookmarkId: string) => {
+      if (!activeLibraryId) return;
+      await removeLibraryBookmark(activeLibraryId, bookmarkId);
+      await refreshLibrary();
+      announce("Bookmark removed.", "polite");
+    },
+    [activeLibraryId, announce, refreshLibrary]
+  );
+
+  const activeLibraryDoc = useMemo(
+    () => libraryDocs.find((d) => d.id === activeLibraryId) ?? null,
+    [libraryDocs, activeLibraryId]
+  );
+
   const retryLastLoad = useCallback(() => {
     const raw = url || urlInput.trim();
     if (!raw) {
@@ -379,23 +816,20 @@ export default function ReaderPage() {
     loadUrl(target);
   }, [announce, loadUrl, url, urlInput]);
 
-  // Escape user-provided text before wrapping it in HTML for loadContent.
-  // The text comes from AI Vision output, which is a remote source — we won't
-  // let it inject markup into the Reader DOM.
-  function escapeHtml(input: string): string {
-    return input
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
+  const currentFocusedBlock = doc?.blocks[currentBlockIndex];
+  const isCodeActive = currentFocusedBlock?.type === "code" || currentFocusedBlock?.type === "terminal_output";
+  const isTableActive = currentFocusedBlock?.type === "table";
+  const isMathActive = currentFocusedBlock?.type === "math";
+  const activeMathSubSpeech = useMemo(
+    () => (activeMathNode ? mathNodeToSpeech(activeMathNode) : ""),
+    [activeMathNode]
+  );
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-surface-0">
       {/* Toolbar */}
       <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3">
-        <div className="flex items-center justify-between max-w-lg mx-auto">
+        <div className="flex items-center justify-between max-w-2xl mx-auto">
           <Button variant="ghost" onClick={() => navigate("/")} aria-label="Go back to home">
             <IconArrowLeft className="w-5 h-5 inline mr-1" /> Back
           </Button>
@@ -405,8 +839,8 @@ export default function ReaderPage() {
       </header>
 
       {/* URL Input */}
-      <form onSubmit={handleSubmit} className="px-4 py-4 border-b border-gray-800">
-        <div className="flex gap-2 max-w-lg mx-auto">
+      <form onSubmit={handleSubmit} className="px-4 py-4 border-b border-gray-800 bg-surface-1">
+        <div className="flex gap-2 max-w-2xl mx-auto">
           <label htmlFor="url-input" className="sr-only">
             Enter a URL to read
           </label>
@@ -416,23 +850,168 @@ export default function ReaderPage() {
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="Paste a URL here..."
-            className="flex-1 bg-gray-800 text-white border border-gray-600 rounded-xl px-4 py-3 min-h-touch"
+            className="flex-1 bg-gray-800 text-white border border-gray-600 rounded-xl px-4 py-3 min-h-touch focus:ring-2 focus:ring-primary-400 focus:outline-none"
             aria-label="URL to read"
             aria-describedby="url-hint"
             autoFocus
           />
-          <span id="url-hint" className="sr-only">Paste a webpage URL to read it accessibly</span>
+          <span id="url-hint" className="sr-only">
+            Paste a webpage URL to read it accessibly
+          </span>
           <Button type="submit" disabled={isLoading || !urlInput.trim()}>
             {isLoading ? "Loading..." : "Load"}
           </Button>
         </div>
       </form>
 
+      {/* Local File Import (Drag & Drop + Accessible Picker) */}
+      <section
+        aria-labelledby="reader-import-heading"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          const dropped = e.dataTransfer?.files?.[0];
+          void handleImportFile(dropped);
+        }}
+        className={`px-4 py-3 border-b border-gray-800 transition-colors ${
+          isDragOver ? "bg-primary-900/30 border-primary-400" : "bg-surface-1/60"
+        }`}
+      >
+        <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 id="reader-import-heading" className="text-sm font-semibold text-stone-100">
+              Import Local File
+            </h2>
+            <p id="reader-file-hint" className="text-xs text-stone-300 mt-0.5">
+              Drop a file here or choose .md, .txt, .html, .docx, .epub, .pdf, or source code. Parsed 100% offline.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              id="reader-file-input"
+              type="file"
+              accept={FILE_INPUT_ACCEPT}
+              aria-describedby="reader-file-hint"
+              onChange={(e) => void handleImportFile(e.target.files?.[0])}
+              className="sr-only"
+            />
+            <label
+              htmlFor="reader-file-input"
+              className="sr-only"
+            >
+              Choose a local document to import
+            </label>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isImporting}
+              onClick={() => fileInputRef.current?.click()}
+              data-testid="reader-import-button"
+            >
+              {isImporting ? "Importing..." : "Import File"}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Untagged PDF notice */}
+      {doc?.metadata?.pdfStructure === "untagged" && (
+        <div
+          className="px-4 py-2.5 bg-surface-2 border-b border-surface-border"
+          role="status"
+          data-testid="reader-pdf-untagged-notice"
+        >
+          <p className="max-w-2xl mx-auto text-xs text-stone-200">
+            Untagged PDF imported in visual reading order. Headings and layout may be approximate.
+          </p>
+        </div>
+      )}
+
+      {/* Scanned PDF On-Device Offline OCR Handoff */}
+      {pendingScannedPdf && (
+        <section
+          aria-labelledby="reader-scanned-pdf-heading"
+          className="px-4 py-3 bg-amber-950/30 border-b border-amber-700/50"
+          data-testid="reader-scanned-pdf-panel"
+        >
+          <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id="reader-scanned-pdf-heading" className="text-sm font-semibold text-amber-200">
+                Scanned PDF Detected ({pendingScannedPdf.pageCount} {pendingScannedPdf.pageCount === 1 ? "page" : "pages"})
+              </h2>
+              <p className="text-xs text-stone-200 mt-0.5">
+                {ocrProgressText ||
+                  "No embedded text layer found. Run Offline OCR on-device (up to 10 pages per run, zero network calls)."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={ocrRunning}
+                onClick={() => void handleRunPdfOcr()}
+                data-testid="reader-pdf-run-ocr"
+              >
+                {ocrRunning ? "Running OCR..." : "Run Offline OCR (On-Device)"}
+              </Button>
+              {ocrRunning && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={handleCancelPdfOcr}
+                  data-testid="reader-pdf-cancel-ocr"
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </div>
+          {ocrProgressText && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="reader-pdf-ocr-progress"
+              className="sr-only"
+            >
+              {ocrProgressText}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Import Error (aria-live assertive) */}
+      {importError && (
+        <div
+          className="px-4 py-3 bg-red-900/40 border-b border-red-700"
+          role="alert"
+          aria-live="assertive"
+          data-testid="reader-import-error"
+        >
+          <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+            <p className="text-red-200 text-sm">{importError}</p>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setImportError(null)}
+              aria-label="Dismiss import error"
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Error */}
       {error && (
         <div className="px-4 py-3 bg-red-900/30 border-b border-red-800" role="alert">
-          <div className="max-w-lg mx-auto flex flex-col sm:flex-row sm:items-center gap-3">
-            <p className="text-red-300 flex-1">{error}</p>
+          <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center gap-3">
+            <p className="text-red-300 flex-1 text-sm">{error}</p>
             <Button
               variant="secondary"
               onClick={retryLastLoad}
@@ -446,55 +1025,145 @@ export default function ReaderPage() {
         </div>
       )}
 
-      {/* Article content */}
+      {/* Main Content Area */}
       <div className="flex-1 px-4 py-6 overflow-y-auto">
-        <div className="max-w-lg mx-auto">
+        <div className="max-w-2xl mx-auto">
           {title && (
-            <h2 className="text-2xl font-bold text-white mb-1">{title}</h2>
-          )}
-
-          {chunks.length > 0 && (
-            <p
-              className="text-sm text-gray-400 mb-4"
-              aria-label={`Estimated reading time: ${readingTimeLabel} at ${speechRate.toFixed(1)}x speed`}
-            >
-              ≈ {readingTimeLabel} read at {speechRate.toFixed(1)}x speed
-            </p>
-          )}
-
-          {chunks.length > 0 && (
-            <div className="mb-4 flex flex-wrap gap-2">
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  // Prefer the currently-playing chunk so users can drill on
-                  // the bit they're hearing. If nothing is in focus, ship the
-                  // whole article — the Tactile Lab will cap the length.
-                  const fallback = chunks.join(" ");
-                  const focused = chunks[currentChunk] ?? fallback;
-                  const payload = focused.length > 0 ? focused : fallback;
-                  pushTactileHandoff(payload, "Reader");
-                  speechEngine.interrupt("Sending text to Tactile Lab.");
-                  navigate("/tactile-output");
-                }}
-                aria-label="Send the current paragraph (or the whole article if none is playing) to the Tactile Lab"
-              >
-                <IconBraille className="w-5 h-5 inline mr-1" /> Send to Tactile Lab
-              </Button>
-              {selectedText && (
-                <Button
-                  variant="secondary"
-                  onClick={sendSelectionToTactile}
-                  aria-label={`Send the ${selectedText.length} selected characters to the Tactile Lab`}
-                  data-testid="send-selection-to-tactile"
+            <div className="mb-4 pb-2 border-b border-surface-border/60">
+              <h2 className="text-2xl font-bold text-white mb-1">{title}</h2>
+              {chunks.length > 0 && (
+                <p
+                  className="text-xs text-gray-400"
+                  aria-label={`Estimated reading time: ${readingTimeLabel} at ${speechRate.toFixed(1)}x speed`}
                 >
-                  <IconBraille className="w-5 h-5 inline mr-1" /> Send selection ({selectedText.length} chars)
-                </Button>
+                  ≈ {readingTimeLabel} read • {doc?.blocks.length ?? chunks.length} structured blocks
+                </p>
               )}
             </div>
           )}
 
-          {/* Table of contents */}
+          {/* Action Row: Tactile Handoffs & Preferences */}
+          {(doc?.blocks.length ?? 0) > 0 && (
+            <div className="mb-4 space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={sendCurrentBlockToTactile}
+                  aria-label="Send current section to the Tactile Lab"
+                  data-testid="send-block-to-tactile"
+                >
+                  <IconBraille className="w-5 h-5 inline mr-1" /> Send Current Section to Tactile
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={sendDocumentToTactile}
+                  aria-label="Send entire document to the Tactile Lab"
+                  data-testid="send-doc-to-tactile"
+                >
+                  <IconBraille className="w-5 h-5 inline mr-1" /> Send Whole Document
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => void handleAddBookmark()}
+                  aria-label={`Bookmark section ${currentBlockIndex + 1}`}
+                  data-testid="reader-add-bookmark"
+                >
+                  Bookmark Section
+                </Button>
+                {selectedText && (
+                  <Button
+                    variant="secondary"
+                    onClick={sendSelectionToTactile}
+                    aria-label={`Send the ${selectedText.length} selected characters to the Tactile Lab`}
+                    data-testid="send-selection-to-tactile"
+                  >
+                    <IconBraille className="w-5 h-5 inline mr-1" /> Send Selection ({selectedText.length} chars)
+                  </Button>
+                )}
+              </div>
+
+              {/* STEM & Reading Preferences Accordion */}
+              <details className="bg-gray-900/60 rounded-xl p-3 border border-gray-800 text-xs">
+                <summary className="text-stone-300 font-medium cursor-pointer min-h-touch flex items-center gap-2">
+                  <span>⚙️ Reading & STEM Speech Preferences</span>
+                </summary>
+                <div className="mt-3 pt-3 border-t border-gray-800 space-y-3">
+                  {/* Verbosity */}
+                  <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Speech verbosity level">
+                    <span className="text-stone-400 min-w-[70px]">Verbosity:</span>
+                    {(["concise", "standard", "detailed"] as ReaderVerbosity[]).map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setVerbosity(lvl)}
+                        aria-pressed={verbosity === lvl}
+                        className={`min-h-touch px-3 py-1.5 rounded capitalize border transition-colors ${
+                          verbosity === lvl
+                            ? "bg-primary-600 border-primary-500 text-white font-bold"
+                            : "bg-surface-2 text-stone-300 border-surface-border hover:bg-surface-3"
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Code Speech Mode */}
+                  <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Code speech mode">
+                    <span className="text-stone-400 min-w-[70px]">Code Speech:</span>
+                    {(["natural", "detailed"] as CodeSpeechMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setCodeSpeechMode(mode)}
+                        aria-pressed={codeSpeechMode === mode}
+                        className={`min-h-touch px-3 py-1.5 rounded capitalize border transition-colors ${
+                          codeSpeechMode === mode
+                            ? "bg-primary-600 border-primary-500 text-white font-bold"
+                            : "bg-surface-2 text-stone-300 border-surface-border hover:bg-surface-3"
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Sentence Mode & Speed */}
+                  <div className="flex items-center gap-3 flex-wrap pt-1">
+                    <button
+                      type="button"
+                      onClick={toggleSentenceMode}
+                      aria-pressed={sentenceMode}
+                      className={`min-h-touch px-3 py-1.5 rounded font-medium border ${
+                        sentenceMode
+                          ? "bg-primary-600 border-primary-500 text-white"
+                          : "bg-surface-2 text-stone-300 border-surface-border hover:bg-surface-3"
+                      }`}
+                    >
+                      {sentenceMode ? "Sentence Mode (Active)" : "Sentence Mode (Off)"}
+                    </button>
+
+                    <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                      <span className="text-stone-400">Speed:</span>
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="2.5"
+                        step="0.1"
+                        value={speechRate}
+                        onChange={(e) => setSpeechRate(parseFloat(e.target.value))}
+                        aria-label="Reading speed"
+                        className="flex-1 accent-primary-500 min-h-touch cursor-pointer"
+                      />
+                      <span className="font-mono text-stone-300 w-10 text-right">{speechRate.toFixed(1)}x</span>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+          )}
+
+          {/* Table of Contents */}
           {headings.length > 0 && (
             <details className="mb-6 bg-gray-900 rounded-xl p-4 border border-gray-700">
               <summary className="text-primary-400 font-semibold cursor-pointer min-h-touch flex items-center">
@@ -521,7 +1190,7 @@ export default function ReaderPage() {
                     <li key={h.id} style={{ paddingLeft: `${(h.level - 1) * 16}px` }}>
                       <button
                         onClick={() => jumpToHeading(h.index)}
-                        className="text-left text-gray-300 hover:text-primary-400 py-1 min-h-touch flex items-center w-full rounded focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
+                        className="text-left text-gray-300 hover:text-primary-400 py-1 min-h-touch flex items-center w-full rounded focus-visible:ring-2 focus-visible:ring-primary-400"
                       >
                         {h.text}
                       </button>
@@ -537,7 +1206,7 @@ export default function ReaderPage() {
             </details>
           )}
 
-          {/* Article body */}
+          {/* Loading Indicator */}
           {isLoading && (
             <div className="py-10 space-y-8" aria-busy="true">
               <div className="flex justify-center">
@@ -547,231 +1216,371 @@ export default function ReaderPage() {
             </div>
           )}
 
-          {htmlContent ? (
+          {/* Semantic Document Body */}
+          {doc && doc.blocks.length > 0 ? (
             <article
               ref={articleRef}
-              className={`prose prose-invert max-w-none leading-relaxed ${
-                highContrast ? "text-white" : "text-gray-200"
-              }`}
-              style={{ fontSize: `${fontSize}px`, lineHeight: 1.6 }}
-              dangerouslySetInnerHTML={{ __html: htmlContent }}
-              role="article"
-            />
+              className="space-y-3 focus:outline-none"
+              style={{ fontSize: `${fontSize}px` }}
+              aria-label={title || "Structured document content"}
+            >
+              {doc.blocks.map((block, idx) => (
+                <AccessibleBlockRenderer
+                  key={block.id || idx}
+                  block={block}
+                  isActive={currentBlockIndex === idx}
+                  activeLineIndex={currentLineIndex}
+                  activeRowIndex={currentRowIndex}
+                  activeColIndex={currentColIndex}
+                  activeMathBreadcrumb={mathBreadcrumb}
+                  activeMathSubLatex={activeMathNode?.latex}
+                  activeMathSubSpeech={activeMathSubSpeech}
+                  isMathZoomed={mathPath.length > 0}
+                  verbosity={verbosity}
+                  codeSpeechMode={codeSpeechMode}
+                  onSelectBlock={() => selectBlock(idx)}
+                />
+              ))}
+            </article>
           ) : (
             !isLoading && !error && (
               <div className="text-center text-gray-400 py-20" role="status" aria-live="polite">
                 <p className="text-xl mb-2">Enter a URL above to start reading</p>
                 <p className="text-sm">
-                  Paste any webpage address into the box at the top of this page, then press Load.
+                  Paste any webpage address into the box at the top, or preload content from AI Vision.
                 </p>
-                <p className="text-sm mt-2">
-                  Keyboard: Space = play/pause, ←→ = paragraphs,
-                  Alt+←→ = sentences, ↑↓ or S/T = speed, Esc = home
+                <p className="text-sm mt-3 text-stone-400">
+                  Shortcuts: Space = play/pause, ←→ = sections, H = next heading, Shift+H = prev heading, Esc = home
                 </p>
               </div>
             )
           )}
+
+          {/* Bookmarks for Active Document */}
+          {activeLibraryDoc && activeLibraryDoc.bookmarks.length > 0 && (
+            <section
+              aria-labelledby="reader-bookmarks-heading"
+              className="mt-8 rounded-2xl bg-surface-1 border border-surface-border p-4"
+              data-testid="reader-bookmarks"
+            >
+              <h2 id="reader-bookmarks-heading" className="text-base font-semibold text-stone-100 mb-3">
+                Bookmarks ({activeLibraryDoc.bookmarks.length})
+              </h2>
+              <ul className="space-y-2">
+                {activeLibraryDoc.bookmarks.map((bm) => (
+                  <li
+                    key={bm.id}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-surface-2 border border-surface-border px-3 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectBlock(bm.blockIndex)}
+                      className="flex-1 text-left text-sm text-primary-200 hover:text-primary-100 min-h-touch focus-visible:ring-2 focus-visible:ring-primary-400 rounded px-1"
+                    >
+                      {bm.label}
+                    </button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void handleRemoveBookmark(bm.id)}
+                      aria-label={`Remove bookmark ${bm.label}`}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Persistent Local Library (IndexedDB) */}
+          <section
+            aria-labelledby="reader-library-heading"
+            className="mt-8 rounded-2xl bg-surface-1 border border-surface-border p-4"
+            data-testid="reader-library"
+          >
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 id="reader-library-heading" className="text-base font-semibold text-stone-100">
+                Recent Documents / Library ({libraryDocs.length})
+              </h2>
+            </div>
+            {libraryDocs.length === 0 ? (
+              <p className="text-sm text-stone-300">
+                No saved documents yet. Import a local file or bookmark a section to save it offline in your library.
+              </p>
+            ) : (
+              <ul className="space-y-2" aria-label="Saved library documents">
+                {libraryDocs.map((entry) => {
+                  const isCurrent = entry.id === activeLibraryId;
+                  const totalBlocks = entry.document.blocks.length;
+                  const savedSection = Math.min(entry.position.blockIndex + 1, Math.max(1, totalBlocks));
+                  return (
+                    <li
+                      key={entry.id}
+                      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border px-3 py-3 ${
+                        isCurrent
+                          ? "bg-primary-500/10 border-primary-400/50"
+                          : "bg-surface-2 border-surface-border"
+                      }`}
+                      data-testid="reader-library-item"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-stone-50 truncate">
+                          {entry.title}
+                        </p>
+                        <p className="text-xs text-stone-300 mt-0.5">
+                          Section {savedSection} of {totalBlocks}
+                          {entry.fileExtension ? ` • .${entry.fileExtension}` : ""}
+                          {entry.bookmarks.length > 0 ? ` • ${entry.bookmarks.length} bookmarks` : ""}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => handleOpenLibraryDocument(entry)}
+                          aria-label={`Open ${entry.title} at section ${savedSection} of ${totalBlocks}`}
+                        >
+                          Open
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => void handleDeleteLibraryDocument(entry)}
+                          aria-label={`Delete ${entry.title} from library`}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         </div>
       </div>
 
-      {/* Reading controls - fixed at bottom */}
+      {/* Floating Sticky Reading Controls - Slim & Focused */}
       {chunks.length > 0 && (
-        <div className="sticky bottom-above-nav bg-gray-900/95 backdrop-blur border-t border-gray-700 px-4 py-3">
-          <div className="flex items-center justify-between max-w-lg mx-auto">
-            {/* Previous */}
-            <Button
-              variant="ghost"
-              onClick={prevChunk}
-              disabled={currentChunk === 0}
-              aria-label="Previous paragraph"
-            >
-              <IconSkipBack className="w-6 h-6" />
-            </Button>
+        <div className="sticky bottom-above-nav bg-gray-900/95 backdrop-blur border-t border-gray-700 px-4 py-2.5 z-20">
+          <div className="max-w-2xl mx-auto space-y-2">
+            {/* Contextual Technical Controls: Code Lines (only when code block is active) */}
+            {isCodeActive && (
+              <div
+                className="flex items-center justify-center gap-2 p-1 rounded-lg bg-gray-950 border border-primary-800/60 text-xs text-stone-200"
+                role="group"
+                aria-label="Code line navigation"
+                data-testid="code-nav-controls"
+              >
+                <span className="font-mono text-primary-300 mr-2">
+                  Line {currentLineIndex + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={prevLine}
+                  disabled={currentLineIndex === 0}
+                  className="px-3 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border disabled:opacity-40"
+                  aria-label="Previous line in code block"
+                >
+                  ‹ Prev Line
+                </button>
+                <button
+                  type="button"
+                  onClick={nextLine}
+                  className="px-3 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border"
+                  aria-label="Next line in code block"
+                >
+                  Next Line ›
+                </button>
+              </div>
+            )}
 
-            {/* Play/Pause */}
-            <Button
-              onClick={togglePlayPause}
-              size="lg"
-              aria-label={isReading ? "Pause reading" : isPaused ? "Resume reading" : "Start reading"}
-            >
-              {isReading ? (
-                <><IconPause className="w-5 h-5 inline mr-1" /> Pause</>
-              ) : (
-                <><IconPlay className="w-5 h-5 inline mr-1" /> Play</>
-              )}
-            </Button>
+            {/* Contextual Technical Controls: Table Cells (only when table block is active) */}
+            {isTableActive && (
+              <div
+                className="flex items-center justify-center gap-2 p-1 rounded-lg bg-gray-950 border border-primary-800/60 text-xs text-stone-200"
+                role="group"
+                aria-label="Table grid navigation"
+                data-testid="table-nav-controls"
+              >
+                <span className="font-mono text-primary-300 mr-1">
+                  Row {currentRowIndex + 1}, Col {currentColIndex + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={prevCell}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border"
+                  aria-label="Previous cell"
+                >
+                  ‹ Cell
+                </button>
+                <button
+                  type="button"
+                  onClick={nextCell}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border"
+                  aria-label="Next cell"
+                >
+                  Cell ›
+                </button>
+                <button
+                  type="button"
+                  onClick={prevRow}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border"
+                  aria-label="Previous row"
+                >
+                  ▲ Row
+                </button>
+                <button
+                  type="button"
+                  onClick={nextRow}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border"
+                  aria-label="Next row"
+                >
+                  ▼ Row
+                </button>
+              </div>
+            )}
 
-            {/* Next */}
-            <Button
-              variant="ghost"
-              onClick={nextChunk}
-              disabled={currentChunk >= chunks.length - 1}
-              aria-label="Next paragraph"
-            >
-              <IconSkipForward className="w-6 h-6" />
-            </Button>
-          </div>
+            {/* Contextual Technical Controls: Structural Math Sub-Expression Navigation */}
+            {isMathActive && (
+              <div
+                className="flex flex-wrap items-center justify-center gap-2 p-1.5 rounded-lg bg-gray-950 border border-primary-800/60 text-xs text-stone-200"
+                role="group"
+                aria-label="Math sub-expression navigation"
+                data-testid="math-nav-controls"
+              >
+                <span
+                  className="font-mono text-primary-300 mr-1"
+                  data-testid="math-breadcrumb"
+                >
+                  {mathBreadcrumb || "Full expression, level 0"}
+                </span>
+                <button
+                  type="button"
+                  onClick={mathZoomIn}
+                  disabled={!canMathZoomIn}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border disabled:opacity-40"
+                  aria-label="Zoom into sub-expression"
+                  data-testid="math-zoom-in"
+                >
+                  Zoom In
+                </button>
+                <button
+                  type="button"
+                  onClick={mathStepOut}
+                  disabled={!canMathStepOut}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border disabled:opacity-40"
+                  aria-label="Step out to parent expression"
+                  data-testid="math-step-out"
+                >
+                  Step Out
+                </button>
+                <button
+                  type="button"
+                  onClick={mathPrevSibling}
+                  disabled={!hasMathPrevSibling}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border disabled:opacity-40"
+                  aria-label="Previous math sub-expression"
+                  data-testid="math-prev-part"
+                >
+                  ‹ Prev Part
+                </button>
+                <button
+                  type="button"
+                  onClick={mathNextSibling}
+                  disabled={!hasMathNextSibling}
+                  className="px-2.5 py-1.5 min-h-touch rounded bg-surface-2 hover:bg-surface-3 border border-surface-border disabled:opacity-40"
+                  aria-label="Next math sub-expression"
+                  data-testid="math-next-part"
+                >
+                  Next Part ›
+                </button>
+              </div>
+            )}
 
-          {/* Secondary controls — Repeat and Restart sit below the
-              primary play row so they don't crowd the main interaction
-              but stay one tap away for blind users replaying a paragraph
-              or starting a long article over. */}
-          <div className="flex items-center justify-center gap-2 max-w-lg mx-auto mt-2">
-            <button
-              type="button"
-              onClick={repeatChunk}
-              className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 inline-flex items-center gap-1"
-              aria-label="Repeat current paragraph"
-            >
-              <IconRefresh className="w-4 h-4" /> Repeat
-            </button>
-            {url && currentChunk > 0 && (
+            {/* Primary Transport Bar */}
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                variant="ghost"
+                onClick={prevBlock}
+                disabled={currentBlockIndex === 0}
+                aria-label="Previous section"
+                data-testid="reader-prev-block"
+              >
+                <IconSkipBack className="w-5 h-5" />
+              </Button>
+
               <button
                 type="button"
-                onClick={restart}
-                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
-                aria-label="Restart article from the beginning"
+                onClick={prevHeading}
+                className="min-h-touch px-2.5 py-1.5 rounded text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-200 border border-surface-border"
+                aria-label="Previous heading"
+                data-testid="reader-prev-heading"
               >
-                Restart
+                ‹ Heading
               </button>
-            )}
-          </div>
 
-          {/* Sentence navigation — steps through the current paragraph one
-              sentence at a time (Alt+←/→ does the same from the keyboard).
-              Activating either button switches playback to sentence mode. */}
-          <div
-            className="flex items-center justify-center gap-2 max-w-lg mx-auto mt-2"
-            role="group"
-            aria-label="Sentence navigation"
-          >
-            <button
-              type="button"
-              onClick={prevSentence}
-              disabled={currentChunk === 0 && currentSentenceIndex === 0}
-              className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 disabled:opacity-40 disabled:cursor-not-allowed"
-              aria-label="Previous sentence (Alt and Left arrow)"
-            >
-              ‹ Sentence
-            </button>
-            <button
-              type="button"
-              onClick={toggleSentenceMode}
-              aria-pressed={sentenceMode}
-              className={`min-h-touch px-3 py-2 rounded-lg text-sm font-medium border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 ${
-                sentenceMode
-                  ? "bg-primary-600 border-primary-500 text-white"
-                  : "bg-surface-2 hover:bg-surface-3 text-stone-100 border-surface-border"
-              }`}
-            >
-              Sentence mode
-            </button>
-            <button
-              type="button"
-              onClick={nextSentence}
-              disabled={
-                currentChunk >= chunks.length - 1 &&
-                currentSentenceIndex >= currentSentences.length - 1
-              }
-              className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 disabled:opacity-40 disabled:cursor-not-allowed"
-              aria-label="Next sentence (Alt and Right arrow)"
-            >
-              Sentence ›
-            </button>
-          </div>
+              <Button
+                onClick={togglePlayPause}
+                size="md"
+                aria-label={isReading ? "Pause reading" : isPaused ? "Resume reading" : "Start reading"}
+                data-testid="reader-play-pause"
+              >
+                {isReading ? (
+                  <>
+                    <IconPause className="w-4 h-4 inline mr-1" /> Pause
+                  </>
+                ) : (
+                  <>
+                    <IconPlay className="w-4 h-4 inline mr-1" /> Play
+                  </>
+                )}
+              </Button>
 
-          {/* Speed presets — quick picks alongside the ↑/↓ / S/T fine
-              adjustment. aria-pressed marks the active preset. */}
-          <div
-            className="flex items-center justify-center gap-1.5 max-w-lg mx-auto mt-2"
-            role="group"
-            aria-label="Reading speed presets"
-          >
-            {READER_SPEED_PRESETS.map((preset) => {
-              const active = Math.abs(speechRate - preset) < 0.05;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => applySpeedPreset(preset)}
-                  aria-pressed={active}
-                  className={`min-h-touch px-3 py-2 rounded-lg text-sm font-medium border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 ${
-                    active
-                      ? "bg-primary-600 border-primary-500 text-white"
-                      : "bg-surface-2 hover:bg-surface-3 text-stone-100 border-surface-border"
-                  }`}
-                >
-                  {preset.toFixed(1)}x
-                </button>
-              );
-            })}
-          </div>
+              <button
+                type="button"
+                onClick={nextHeading}
+                className="min-h-touch px-2.5 py-1.5 rounded text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-200 border border-surface-border"
+                aria-label="Next heading"
+                data-testid="reader-next-heading"
+              >
+                Heading ›
+              </button>
 
-          {/* Keyboard cheat sheet — collapsible so it never pushes the
-              transport controls off-screen, but always one tap away. */}
-          <details className="max-w-lg mx-auto mt-3 w-full bg-gray-900 rounded-xl border border-gray-700">
-            <summary className="text-sm font-semibold text-primary-400 cursor-pointer min-h-touch flex items-center px-4">
-              Keyboard shortcuts
-            </summary>
-            <ul className="px-4 pb-3 pt-1 space-y-1 text-xs text-gray-300 list-none">
-              <li>
-                <Kbd>Space</Kbd> play or pause
-              </li>
-              <li>
-                <Kbd>←</Kbd> <Kbd>→</Kbd> previous or next paragraph
-              </li>
-              <li>
-                <Kbd>Alt</Kbd>+<Kbd>←</Kbd> <Kbd>Alt</Kbd>+<Kbd>→</Kbd>{" "}
-                previous or next sentence
-              </li>
-              <li>
-                <Kbd>↑</Kbd> <Kbd>↓</Kbd> or <Kbd>T</Kbd> <Kbd>S</Kbd> faster
-                or slower
-              </li>
-              <li>
-                <Kbd>Esc</Kbd> back to home
-              </li>
-            </ul>
-          </details>
-
-          {/* Progress */}
-          <div className="max-w-lg mx-auto mt-2">
-            <div className="flex justify-between text-xs text-gray-400">
-              <span>
-                {sentenceMode
-                  ? `Paragraph ${currentChunk + 1}/${chunks.length} • Sentence ${Math.min(currentSentenceIndex + 1, currentSentences.length)}/${currentSentences.length}`
-                  : `${currentChunk + 1} / ${chunks.length}`}
-              </span>
-              <span>{speechRate.toFixed(1)}x speed</span>
+              <Button
+                variant="ghost"
+                onClick={nextBlock}
+                disabled={currentBlockIndex >= (doc?.blocks.length ?? chunks.length) - 1}
+                aria-label="Next section"
+                data-testid="reader-next-block"
+              >
+                <IconSkipForward className="w-5 h-5" />
+              </Button>
             </div>
-            <div className="w-full bg-gray-700 rounded-full h-1.5 mt-1">
-              <div
-                className="bg-primary-500 h-1.5 rounded-full transition-all"
-                style={{
-                  width: `${((currentChunk + 1) / chunks.length) * 100}%`,
-                }}
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={chunks.length}
-                aria-valuenow={currentChunk + 1}
-                aria-label={`Reading progress: ${currentChunk + 1} of ${chunks.length} sections`}
-              />
-            </div>
-            {sentenceMode && currentSentences.length > 0 && (
-              <div className="w-full bg-gray-700 rounded-full h-1 mt-1">
+
+            {/* Reading Progress Bar */}
+            <div className="pt-0.5">
+              <div className="flex justify-between text-[11px] text-gray-400">
+                <span>
+                  Section {currentBlockIndex + 1} of {doc?.blocks.length ?? chunks.length} ({activeUnit})
+                </span>
+                <span>{speechRate.toFixed(1)}x speed</span>
+              </div>
+              <div className="w-full bg-gray-700 rounded-full h-1.5 mt-0.5">
                 <div
-                  className="bg-primary-300 h-1 rounded-full transition-all"
+                  className="bg-primary-500 h-1.5 rounded-full transition-all"
                   style={{
-                    width: `${((Math.min(currentSentenceIndex, currentSentences.length - 1) + 1) / currentSentences.length) * 100}%`,
+                    width: `${((currentBlockIndex + 1) / ((doc?.blocks.length ?? chunks.length) || 1)) * 100}%`,
                   }}
                   role="progressbar"
                   aria-valuemin={0}
-                  aria-valuemax={currentSentences.length}
-                  aria-valuenow={currentSentenceIndex + 1}
-                  aria-label={`Sentence progress: sentence ${currentSentenceIndex + 1} of ${currentSentences.length} in this paragraph`}
+                  aria-valuemax={(doc?.blocks.length ?? chunks.length) || 1}
+                  aria-valuenow={currentBlockIndex + 1}
+                  aria-label={`Reading progress: section ${currentBlockIndex + 1} of ${doc?.blocks.length ?? chunks.length}`}
                 />
               </div>
-            )}
+            </div>
           </div>
         </div>
       )}

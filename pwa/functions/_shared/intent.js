@@ -136,3 +136,83 @@ export function buildIntentUserPrompt(transcript, alternatives = []) {
     .filter(Boolean)
     .join("\n");
 }
+
+export function buildJevIntentQuestions(catalog, availableCommands) {
+  const criteria = {};
+
+  if (Array.isArray(catalog) && catalog.length > 0) {
+    for (const item of catalog) {
+      if (!item || !item.name) continue;
+      const examples = Array.isArray(item.patterns) && item.patterns.length > 0
+        ? ` (e.g. "${item.patterns.slice(0, 3).join('", "')}")`
+        : "";
+      criteria[item.name] = `${item.description || item.name}${examples}`;
+    }
+  } else if (Array.isArray(availableCommands)) {
+    for (const name of availableCommands) {
+      if (typeof name === "string" && name.trim()) {
+        criteria[name.trim()] = `Trigger command ${name.trim()}`;
+      }
+    }
+  }
+
+  // Always include a none option for conversational or unrecognized audio
+  criteria["none"] = "Unrelated conversation, unrecognized command, or questions about how the app works";
+
+  return {
+    command: {
+      type: "choice",
+      instructions: "Select the specific command that the user wants to execute in the accessibility application.",
+      criteria,
+    },
+    urgency: {
+      type: "noul",
+      instructions: "The user's speech conveys an urgent demand to stop, silence, mute, or cancel immediately.",
+    },
+    needs_confirmation: {
+      type: "noul",
+      instructions: "The user is requesting a destructive action that clears data, resets drill history, or changes persistent settings.",
+    },
+  };
+}
+
+export function parseJevIntentResponse(jevResult, allowedNames) {
+  if (!jevResult || typeof jevResult !== "object" || !jevResult.answers) {
+    return { command: null, confidence: 0, urgency: false, needsConfirmation: false };
+  }
+
+  const cmdAnswer = jevResult.answers.command;
+  if (!cmdAnswer || typeof cmdAnswer !== "object") {
+    return { command: null, confidence: 0, urgency: false, needsConfirmation: false };
+  }
+
+  const rawChoice = typeof cmdAnswer.choice === "string" ? cmdAnswer.choice.trim() : null;
+  const isNone = rawChoice === "none" || !rawChoice;
+  const command = !isNone && allowedNames.has(rawChoice) ? rawChoice : null;
+
+  const confidence = clampIntentConfidence(cmdAnswer.confidence ?? 0);
+  const urgencyNoul = jevResult.answers.urgency?.noul;
+  const urgency = typeof urgencyNoul === "number" && urgencyNoul >= 0.70;
+
+  const confirmationNoul = jevResult.answers.needs_confirmation?.noul;
+  const needsConfirmation = typeof confirmationNoul === "number" && confirmationNoul >= 0.70;
+
+  // Extract top alternative candidates from probability distribution
+  const probabilities = cmdAnswer.probabilities && typeof cmdAnswer.probabilities === "object"
+    ? cmdAnswer.probabilities
+    : {};
+
+  const alternativeGuesses = Object.entries(probabilities)
+    .filter(([key]) => key !== "none" && key !== command && allowedNames.has(key))
+    .sort(([, probA], [, probB]) => Number(probB) - Number(probA))
+    .slice(0, 2)
+    .map(([key, prob]) => ({ command: key, probability: Number(prob) }));
+
+  return {
+    command,
+    confidence,
+    urgency,
+    needsConfirmation,
+    alternativeGuesses,
+  };
+}

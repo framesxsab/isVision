@@ -4,6 +4,20 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "path";
 import { webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+
+// Read package.json version at config-time — safe because vite.config.ts runs
+// in Node, not in the browser.
+const pkg = JSON.parse(readFileSync(path.resolve(__dirname, "package.json"), "utf-8"));
+
+function gitShortHash(): string {
+  try {
+    return execSync("git rev-parse --short HEAD", { encoding: "utf-8" }).trim();
+  } catch {
+    return "";
+  }
+}
 
 Object.defineProperty(globalThis, "crypto", {
   value: webcrypto,
@@ -11,6 +25,11 @@ Object.defineProperty(globalThis, "crypto", {
 });
 
 export default defineConfig({
+  define: {
+    __BUILD_VERSION__: JSON.stringify(pkg.version as string),
+    __BUILD_TIMESTAMP__: JSON.stringify(new Date().toISOString()),
+    __BUILD_COMMIT__: JSON.stringify(gitShortHash()),
+  },
   server: {
     proxy: {
       "/api": process.env.API_PROXY_TARGET ?? "http://127.0.0.1:8787",
@@ -59,14 +78,35 @@ export default defineConfig({
             purpose: "any maskable",
           },
         ],
+        categories: ["accessibility", "education", "productivity"],
+        related_applications: [],
+        prefer_related_applications: false,
+        shortcuts: [
+          {
+            name: "Accessible Reader",
+            short_name: "Reader",
+            url: "/reader",
+            description: "Read and navigate structured documents",
+          },
+          {
+            name: "Tactile Lab",
+            short_name: "Tactile",
+            url: "/tactile-output",
+            description: "Braille translation and tactile output",
+          },
+          {
+            name: "AI Vision",
+            short_name: "Vision",
+            url: "/ai-vision",
+            description: "Camera-based scene description",
+          },
+        ],
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,mp3}"],
-        // The Liblouis WASM build is ~1.6 MB. Keep it out of the install-time
-        // precache and cache it on first use instead — most users never open
-        // Grade 2 mode, and paying that cost up front would dwarf the rest of
-        // the install footprint.
-        globIgnores: ["**/liblouis/**"],
+        // Keep large WASM/OCR/PDF runtimes out of the install-time precache and
+        // cache them on first use instead.
+        globIgnores: ["**/liblouis/**", "**/ocr/**", "**/pdf/**"],
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>
@@ -75,6 +115,24 @@ export default defineConfig({
             options: {
               cacheName: "liblouis-assets-v1",
               expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith("/ocr/"),
+            handler: "CacheFirst",
+            options: {
+              cacheName: "ocr-assets-v1",
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith("/pdf/"),
+            handler: "CacheFirst",
+            options: {
+              cacheName: "pdf-assets-v1",
+              expiration: { maxEntries: 8, maxAgeSeconds: 60 * 60 * 24 * 30 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

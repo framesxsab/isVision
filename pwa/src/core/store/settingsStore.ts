@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { speechEngine } from "@/core/audio/SpeechEngine";
 
 export type PermissionState = "unknown" | "granted" | "denied";
 
@@ -33,6 +34,7 @@ interface SettingsState {
   speechPitch: number;
   speechVolume: number;
   voiceURI: string | null;
+  screenReaderMode: boolean;
 
   // Display
   highContrast: boolean;
@@ -49,6 +51,7 @@ interface SettingsState {
   // When true (default), the last 10 descriptions are retained within the
   // current page session — never persisted to disk regardless of this flag.
   visionRetainHistory: boolean;
+  offlineOcrOnly: boolean;
 
   // Voice navigation
   // When true (default), recognized commands are echoed back ("I heard X")
@@ -61,17 +64,24 @@ interface SettingsState {
   setupStatus: SetupStatus;
   lastSession: LastSession | null;
 
+  // Distribution / migration tracking (Phase 7)
+  appVersion: string;
+  lastMigratedAt: number;
+
   // Actions
   setSpeechRate: (rate: number) => void;
   setSpeechPitch: (pitch: number) => void;
   setSpeechVolume: (volume: number) => void;
   setVoiceURI: (uri: string | null) => void;
+  setScreenReaderMode: (enabled: boolean) => void;
+  toggleScreenReaderMode: () => void;
   setHighContrast: (enabled: boolean) => void;
   setFontSize: (size: number) => void;
   setHapticEnabled: (enabled: boolean) => void;
   setSpatialAudioEnabled: (enabled: boolean) => void;
   setHapticIntensity: (intensity: number) => void;
   setVisionRetainHistory: (enabled: boolean) => void;
+  setOfflineOcrOnly: (enabled: boolean) => void;
   setVoiceConfirmAloud: (enabled: boolean) => void;
   completeOnboarding: () => void;
   setSetupStatus: (patch: Partial<SetupStatus>) => void;
@@ -86,6 +96,7 @@ export const useSettingsStore = create<SettingsState>()(
       speechPitch: 1.0,
       speechVolume: 1.0,
       voiceURI: null,
+      screenReaderMode: false,
 
       highContrast: false,
       fontSize: 20,
@@ -95,6 +106,7 @@ export const useSettingsStore = create<SettingsState>()(
       hapticIntensity: 1.0,
 
       visionRetainHistory: true,
+      offlineOcrOnly: false,
 
       voiceConfirmAloud: true,
 
@@ -102,10 +114,23 @@ export const useSettingsStore = create<SettingsState>()(
       setupStatus: { ...DEFAULT_SETUP_STATUS },
       lastSession: null,
 
+      appVersion: "0.1.0",
+      lastMigratedAt: 0,
+
       setSpeechRate: (rate) => set({ speechRate: rate }),
       setSpeechPitch: (pitch) => set({ speechPitch: pitch }),
       setSpeechVolume: (volume) => set({ speechVolume: volume }),
       setVoiceURI: (uri) => set({ voiceURI: uri }),
+      setScreenReaderMode: (enabled) => {
+        speechEngine.setScreenReaderMode(enabled);
+        set({ screenReaderMode: enabled });
+      },
+      toggleScreenReaderMode: () =>
+        set((state) => {
+          const next = !state.screenReaderMode;
+          speechEngine.setScreenReaderMode(next);
+          return { screenReaderMode: next };
+        }),
       setHighContrast: (enabled) => set({ highContrast: enabled }),
       setFontSize: (size) => set({ fontSize: Math.max(18, Math.min(32, size)) }),
       setHapticEnabled: (enabled) => set({ hapticEnabled: enabled }),
@@ -113,6 +138,7 @@ export const useSettingsStore = create<SettingsState>()(
       setHapticIntensity: (intensity) =>
         set({ hapticIntensity: Math.max(0.5, Math.min(1.5, intensity)) }),
       setVisionRetainHistory: (enabled) => set({ visionRetainHistory: enabled }),
+      setOfflineOcrOnly: (enabled) => set({ offlineOcrOnly: enabled }),
       setVoiceConfirmAloud: (enabled) => set({ voiceConfirmAloud: enabled }),
       completeOnboarding: () => set({ onboardingComplete: true }),
       setSetupStatus: (patch) =>
@@ -122,13 +148,21 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "isvisible-settings",
-      version: 6,
+      version: 9,
       // v0 → v1: add setupStatus default.
       // v1 → v2: add visionRetainHistory default.
       // v2 → v3: add lastSession default (null).
       // v3 → v4: add voiceConfirmAloud default (true).
       // v4 → v5: add setupStatus.offlineTablesCached default.
       // v5 → v6: add hapticIntensity default (1.0).
+      // v6 → v7: add appVersion and lastMigratedAt (Phase 7).
+      // v7 → v8: add screenReaderMode default (false).
+      // v8 → v9: add offlineOcrOnly default (false).
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          speechEngine.setScreenReaderMode(Boolean(state.screenReaderMode));
+        }
+      },
       // Keep each step tolerant — any missing field just gets the default appended.
       migrate: (persisted, version) => {
         const base = (persisted ?? {}) as Partial<SettingsState>;
@@ -159,6 +193,16 @@ export const useSettingsStore = create<SettingsState>()(
         }
         if (version < 6 || typeof next.hapticIntensity !== "number") {
           next.hapticIntensity = 1.0;
+        }
+        if (version < 7 || typeof next.appVersion !== "string") {
+          next.appVersion = "0.1.0";
+          next.lastMigratedAt = Date.now();
+        }
+        if (version < 8 || typeof next.screenReaderMode !== "boolean") {
+          next.screenReaderMode = false;
+        }
+        if (version < 9 || typeof next.offlineOcrOnly !== "boolean") {
+          next.offlineOcrOnly = false;
         }
         return next as SettingsState;
       },

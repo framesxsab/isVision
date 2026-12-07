@@ -1,0 +1,8 @@
+# Fixture ID: fixture-punct-01
+# Description: Standard UEB punctuation marks: .,!?;:'-
+# Translation Table: en-ueb-g1
+# Expected Cell Count: 8
+# Expected Braille Cells: ⠲⠂⠖⠦⠆⠒⠄⠤
+# Expected Dot Masks: [50, 2, 22, 38, 6, 18, 4, 36]
+# ---
+.,!?;:'-

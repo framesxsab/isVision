@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { PageShell } from "@/components/PageShell";
 import { getShortcuts } from "@/core/a11y/shortcuts";
+import { DESKTOP_GLOBAL_SHORTCUTS } from "@/core/platform/desktopShortcuts";
 
 export default function ShortcutsPage() {
   const [filter, setFilter] = useState("");
@@ -11,7 +12,12 @@ export default function ShortcutsPage() {
     { key: "Alt+Arrow", description: "Reader sentence next/prev" },
     { key: "S/T", description: "Reader speed up/down" },
     { key: "F6", description: "Voice command anywhere" },
+    { key: "Alt+Shift+S", description: "Toggle Screen Reader Mode (mute built-in speech)" },
     { key: "Cmd+K", description: "Command palette" },
+    ...DESKTOP_GLOBAL_SHORTCUTS.map((s) => ({
+      key: s.displayKey,
+      description: s.description,
+    })),
   ];
   const all = [...shortcuts, ...extra];
   const filtered = all.filter((s) => `${s.key} ${s.description}`.toLowerCase().includes(filter.toLowerCase()));

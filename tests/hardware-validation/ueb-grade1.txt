@@ -1,0 +1,8 @@
+# Fixture ID: fixture-ueb-g1-01
+# Description: Capitalized words in UEB Grade 1: Hello World
+# Translation Table: en-ueb-g1
+# Expected Cell Count: 13
+# Expected Braille Cells: ⠠⠓⠑⠇⠇⠕⠀⠠⠺⠕⠗⠇⠙
+# Expected Dot Masks: [32, 19, 17, 7, 7, 21, 0, 32, 58, 21, 23, 7, 25]
+# ---
+Hello World

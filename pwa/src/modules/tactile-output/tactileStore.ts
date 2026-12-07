@@ -76,7 +76,15 @@ const VALID_TRANSLATOR_MODES = new Set<TranslatorMode>(["g1", "g2"]);
 // LANGUAGE_OPTIONS). "en-g1" is intentionally absent: Grade 1 is the bundled
 // in-process debug mapping, and exposing a Liblouis Grade 1 row here would
 // leave the store able to hold a value the UI can't select or recover from.
-const VALID_LANGUAGES = new Set<LiblouisTableId>(["en-g2", "fr-g2", "de-g2"]);
+const VALID_LANGUAGES = new Set<LiblouisTableId>([
+  "en-g2",
+  "fr-g2",
+  "de-g2",
+  "en-comp8",
+  "es-g1",
+  "hi-g1",
+  "nemeth",
+]);
 const VALID_OUTPUT_FORMATS = new Set<OutputFormat>(["compact", "json"]);
 const VALID_DRILL_MODES = new Set<DrillMode>([
   "letter",

@@ -4,6 +4,11 @@ import { useSettingsStore } from "@/core/store/settingsStore";
 
 export type VoiceAction =
   | "capture_image"
+  | "vision_mode_scene"
+  | "vision_mode_text"
+  | "vision_mode_document"
+  | "vision_mode_layout"
+  | "vision_mode_find"
   | "reader_play"
   | "reader_pause"
   | "reader_next"
@@ -21,6 +26,7 @@ const PENDING_VOICE_ACTION_KEY = "isvisible:pending-voice-action";
 const NAV_ACTIONS: Record<string, string> = {
   navigate_home: "/",
   navigate_settings: "/settings",
+  navigate_shortcuts: "/shortcuts",
   navigate_touch_explorer: "/touch-explorer",
   navigate_ai_vision: "/ai-vision",
   navigate_reader: "/reader",
@@ -31,6 +37,11 @@ const NAV_ACTIONS: Record<string, string> = {
 
 const MODULE_ACTION_ROUTES: Partial<Record<VoiceAction, string>> = {
   capture_image: "/ai-vision",
+  vision_mode_scene: "/ai-vision",
+  vision_mode_text: "/ai-vision",
+  vision_mode_document: "/ai-vision",
+  vision_mode_layout: "/ai-vision",
+  vision_mode_find: "/ai-vision",
   reader_play: "/reader",
   reader_pause: "/reader",
   reader_next: "/reader",

@@ -1,0 +1,8 @@
+# Fixture ID: fixture-alphabet-01
+# Description: Standard 26 Latin alphabet letters in UEB Grade 1
+# Translation Table: en-ueb-g1
+# Expected Cell Count: 26
+# Expected Braille Cells: ⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚⠅⠇⠍⠝⠕⠏⠟⠗⠎⠞⠥⠧⠺⠭⠽⠵
+# Expected Dot Masks: [1, 3, 9, 25, 17, 11, 27, 19, 10, 26, 5, 7, 13, 29, 21, 15, 31, 23, 14, 30, 37, 39, 58, 45, 61, 53]
+# ---
+abcdefghijklmnopqrstuvwxyz

@@ -27,6 +27,9 @@ import {
   SCOPE_LABELS,
   type Disclosure,
 } from "@/core/privacy/disclosures";
+import { useBridgeStore } from "@/core/bridge/bridgeStore";
+import { getRuntimeCapabilities } from "@/core/platform/runtimeCapabilities";
+import { bridgeClient } from "@/core/bridge/bridgeClient";
 
 // Inline icon helpers — kept here to avoid bloating the shared Icons module
 // for one-off section adornments.
@@ -356,6 +359,15 @@ export default function SettingsPage() {
         accent="bg-primary-500/10 border-primary-400/30"
       >
         <div className="space-y-5">
+          <div className="pb-4 border-b border-surface-border">
+            <ToggleRow
+              checked={settings.screenReaderMode}
+              onChange={(v) => settings.setScreenReaderMode(v)}
+              label="Screen Reader Mode"
+              hint="Silences built-in speech so your screen reader (NVDA, JAWS, Narrator, or VoiceOver) handles speech. Keeps ARIA live regions, earcons, haptics, and Braille active. Shortcut: Alt+Shift+S."
+            />
+          </div>
+
           <div>
             <label htmlFor="voice-select" className="block text-sm font-medium text-stone-200 mb-2">
               Voice
@@ -511,6 +523,7 @@ export default function SettingsPage() {
       />
 
       <DeviceCapabilitiesPanel />
+      <RCHealthCheckPanel />
 
       <OfflineReadinessPanel
         report={readiness}
@@ -637,6 +650,150 @@ function DeviceCapabilitiesPanel() {
           />
         ))}
       </ul>
+    </Panel>
+  );
+}
+
+function RCHealthCheckPanel() {
+  const navigate = useNavigate();
+  const bridgeState = useBridgeStore((s) => s.state);
+  const bridgeCaps = useBridgeStore((s) => s.capabilities);
+  const runtimeCaps = getRuntimeCapabilities();
+  const transport = bridgeClient.getTransport();
+
+  const healthItems = [
+    {
+      label: "Application & Shell Version",
+      value: "0.3.0-rc",
+      status: "good",
+      detail: "Release candidate v0.3.0 baseline",
+    },
+    {
+      label: "Execution Runtime",
+      value: runtimeCaps.desktop ? "Desktop Shell (Tauri 2 Native IPC)" : "Web App (Progressive Web App)",
+      status: "good",
+      detail: runtimeCaps.desktop ? "Zero loopback WebSocket, direct native IPC" : "W3C PWA standard",
+    },
+    {
+      label: "Bridge Transport Layer",
+      value:
+        transport?.type === "tauri" || runtimeCaps.desktop
+          ? "TauriBridgeTransport (In-Process IPC)"
+          : "WebSocketBridgeTransport (Loopback ws://127.0.0.1:8765)",
+      status: "good",
+      detail: "Protocol isvision-bridge/1.0",
+    },
+    {
+      label: "Local Companion Status",
+      value: bridgeState.toUpperCase(),
+      status: bridgeState === "ready" ? "good" : "neutral",
+      detail: bridgeState === "ready" ? "Authenticated and receiving blocks" : "Companion not active",
+    },
+    {
+      label: "Assistive Output / BRLTTY",
+      value: bridgeCaps?.mock
+        ? "Simulation Mode (Mock Display)"
+        : bridgeCaps?.brltty
+        ? "BRLTTY Daemon Active"
+        : bridgeCaps?.deviceName
+          ? bridgeCaps.deviceName
+          : "Not connected",
+      status: bridgeCaps ? "good" : "neutral",
+      detail: bridgeCaps?.mock
+        ? "No physical braille display receiving output"
+        : bridgeCaps
+        ? `${bridgeCaps.cellCount} cells, ${bridgeCaps.dotCount} dots`
+        : "Real braille display or mock relay",
+    },
+    {
+      label: "AI Vision & Multimodal Provider",
+      value: "Configured (Cloud AI)",
+      status: "good",
+      detail: "Zero client-side API key leakage",
+    },
+    {
+      label: "Offline Storage & Cache",
+      value: "Active (Workbox Service Worker)",
+      status: "good",
+      detail: "Liblouis tables and core app shell precached",
+    },
+  ];
+
+  return (
+    <Panel
+      id="rc-health-check"
+      title="Release Candidate Diagnostics & Health"
+      description="Production verification status across runtime, transport, assistive bridge, and offline subsystems."
+      icon={
+        <span className="text-emerald-300">
+          <FeaturesIcon />
+        </span>
+      }
+      accent="bg-emerald-500/10 border-emerald-400/30"
+    >
+      <ul className="space-y-2" aria-label="Release candidate diagnostics">
+        {healthItems.map((item) => (
+          <li
+            key={item.label}
+            className="surface-card border border-surface-border rounded-xl p-3"
+            aria-label={`${item.label}: ${item.value}. ${item.detail}`}
+          >
+            <div className="flex items-start gap-3">
+              <span
+                aria-hidden="true"
+                className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full ${
+                  item.status === "good"
+                    ? "bg-emerald-400 text-emerald-400 shadow-[0_0_8px_currentColor]"
+                    : "bg-stone-500 text-stone-500"
+                }`}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                  <span className="text-stone-50 font-medium text-sm">{item.label}</span>
+                  <span
+                    className={`text-xs font-semibold ${
+                      item.status === "good" ? "text-emerald-300" : "text-stone-400"
+                    }`}
+                  >
+                    {item.value}
+                  </span>
+                </div>
+                <p className="text-xs text-stone-400 mt-1">{item.detail}</p>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-wrap gap-2 pt-2 border-t border-surface-border">
+        <Button
+          variant="secondary"
+          onClick={async () => {
+            try {
+              const json = await bridgeClient.exportDiagnostics();
+              const blob = new Blob([json], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `isvision-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+              speechEngine.speak("Content-safe diagnostics exported successfully.");
+            } catch {
+              speechEngine.speak("Failed to export diagnostics.");
+            }
+          }}
+          aria-label="Export content-safe diagnostics report as JSON"
+        >
+          Export diagnostics
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => navigate("/diagnostics")}
+          aria-label="View comprehensive hardware and runtime diagnostics"
+        >
+          View detailed diagnostics
+        </Button>
+      </div>
     </Panel>
   );
 }

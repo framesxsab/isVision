@@ -230,6 +230,37 @@ describe("resolveVoiceCommand", () => {
     expect(result?.source).toBe("local");
     expect(result?.command.name).toBe("open_tactile_drill");
   });
+
+  it("passes Jev urgency and confirmation flags with resolved command", async () => {
+    const result = await resolveVoiceCommand(["shut everything down immediately"], {
+      intentResolver: async () => ({
+        command: "stop",
+        confidence: 0.95,
+        urgency: true,
+        needsConfirmation: false,
+      }),
+    });
+
+    expect(result?.command.name).toBe("stop");
+    expect(result?.urgency).toBe(true);
+    expect(result?.needsConfirmation).toBe(false);
+    expect(result?.requiresClarification).toBe(false);
+  });
+
+  it("marks moderate-confidence AI matches for clarification instead of immediate execution", async () => {
+    const result = await resolveVoiceCommand(["read something"], {
+      intentResolver: async () => ({
+        command: "open_reader",
+        confidence: 0.60,
+        alternativeGuesses: [{ command: "play", probability: 0.25 }],
+      }),
+    });
+
+    expect(result?.command.name).toBe("open_reader");
+    expect(result?.confidence).toBe(0.60);
+    expect(result?.requiresClarification).toBe(true);
+    expect(result?.alternativeGuesses?.[0]?.command.name).toBe("play");
+  });
 });
 
 describe("matchCommandWithAlternatives", () => {
@@ -264,5 +295,30 @@ describe("matchCommandWithAlternatives", () => {
     ]);
     expect(result?.matchedAlternative).toBe("tactile drill");
     expect(result?.confidence).toBeGreaterThanOrEqual(0.95);
+  });
+});
+
+describe("Vision mode switching voice commands", () => {
+  it("matches natural vision mode phrases deterministically", () => {
+    expect(matchCommand("describe scene")?.command.name).toBe("vision_mode_scene");
+    expect(matchCommand("scene mode")?.command.name).toBe("vision_mode_scene");
+    expect(matchCommand("read text")?.command.name).toBe("vision_mode_text");
+    expect(matchCommand("text mode")?.command.name).toBe("vision_mode_text");
+    expect(matchCommand("understand document")?.command.name).toBe("vision_mode_document");
+    expect(matchCommand("document mode")?.command.name).toBe("vision_mode_document");
+    expect(matchCommand("explain layout")?.command.name).toBe("vision_mode_layout");
+    expect(matchCommand("layout mode")?.command.name).toBe("vision_mode_layout");
+    expect(matchCommand("find object")?.command.name).toBe("vision_mode_find");
+    expect(matchCommand("object mode")?.command.name).toBe("vision_mode_find");
+  });
+
+  it("assigns mode switching actions without triggering capture_image", () => {
+    const textCmd = matchCommand("read text");
+    expect(textCmd?.command.action).toBe("vision_mode_text");
+    expect(textCmd?.command.action).not.toBe("capture_image");
+
+    const layoutCmd = matchCommand("explain layout");
+    expect(layoutCmd?.command.action).toBe("vision_mode_layout");
+    expect(layoutCmd?.command.action).not.toBe("capture_image");
   });
 });

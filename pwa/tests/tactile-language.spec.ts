@@ -4,6 +4,7 @@
 // is ~1.6 MB and we don't want this test to depend on network shape.
 
 import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 async function skipOnboarding(page: Page) {
   await page.addInitScript(() => {
@@ -32,7 +33,9 @@ test.describe("Tactile Lab language selector", () => {
     );
   });
 
-  test("the language radiogroup shows three languages when Grade 2 is picked", async ({ page }) => {
+  test("the language radiogroup shows all seven verified Liblouis tables when Grade 2 is picked", async ({
+    page,
+  }) => {
     await page.getByRole("button", { name: "Grade 2 (Liblouis)" }).click();
     const group = page.getByRole("radiogroup", { name: "Liblouis braille language" });
     await expect(group).toBeVisible();
@@ -42,13 +45,25 @@ test.describe("Tactile Lab language selector", () => {
     );
     await expect(group.getByRole("radio", { name: "Français" })).toBeVisible();
     await expect(group.getByRole("radio", { name: "Deutsch" })).toBeVisible();
+    await expect(group.getByRole("radio", { name: "8-Dot Computer Braille" })).toBeVisible();
+    await expect(group.getByRole("radio", { name: "Español" })).toBeVisible();
+    await expect(group.getByRole("radio", { name: /Hindi/i })).toBeVisible();
+    await expect(group.getByRole("radio", { name: "Nemeth Math" })).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations).toEqual([]);
   });
 
-  test("clicking another language flips aria-checked", async ({ page }) => {
-    await page.getByRole("button", { name: "Grade 2 (Liblouis)" }).click();
-    const fr = page.getByRole("radio", { name: "Français" });
-    await fr.click();
-    await expect(fr).toHaveAttribute("aria-checked", "true");
+  test("clicking another language flips aria-checked and quick-switch selects 8-Dot Computer Braille for code", async ({
+    page,
+  }) => {
+    await page.locator("#tactile-source").fill("const total = items.length;");
+    const switchBtn = page.getByTestId("tactile-recommend-comp8");
+    await expect(switchBtn).toBeVisible();
+    await switchBtn.click();
+
+    const comp8 = page.getByRole("radio", { name: "8-Dot Computer Braille" });
+    await expect(comp8).toHaveAttribute("aria-checked", "true");
     await expect(page.getByRole("radio", { name: "English UEB" })).toHaveAttribute(
       "aria-checked",
       "false"

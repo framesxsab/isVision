@@ -59,6 +59,7 @@ class SpeechEngineImpl {
   private onEvent: SpeechEventHandler | null = null;
   private initialized = false;
   private lastSpokenText: string | null = null;
+  private screenReaderMode = false;
   // True while a deliberate cancel (stop() / interrupt() / user-priority
   // speak) is in flight. Lets onerror tell "the browser stole audio mid-
   // utterance" apart from "the user told us to stop", so we don't advance
@@ -93,6 +94,23 @@ class SpeechEngineImpl {
     this.settings.voiceURI = voiceURI;
   }
 
+  /**
+   * Enable or disable Screen Reader Mode.
+   * When enabled, Web Speech TTS is suppressed and any active utterance is
+   * immediately cancelled so external screen readers (NVDA, JAWS, Narrator,
+   * VoiceOver) can speak without overlapping built-in TTS.
+   */
+  setScreenReaderMode(enabled: boolean) {
+    this.screenReaderMode = Boolean(enabled);
+    if (this.screenReaderMode) {
+      this.stop();
+    }
+  }
+
+  isScreenReaderMode(): boolean {
+    return this.screenReaderMode;
+  }
+
   getSettings(): Readonly<SpeechSettings> {
     return { ...this.settings };
   }
@@ -109,13 +127,17 @@ class SpeechEngineImpl {
    * speaks the new text immediately — same as `interrupt()`.
    */
   speak(text: string, options?: SpeakOptions) {
-    this.init();
-    if (!this.synth) return;
-
     const normalizedText = text.trim();
     if (normalizedText && options?.remember !== false) {
       this.lastSpokenText = normalizedText;
     }
+
+    if (this.screenReaderMode) {
+      return;
+    }
+
+    this.init();
+    if (!this.synth) return;
 
     if (options?.priority === "user") {
       this.aborting = true;

@@ -1,0 +1,8 @@
+# Fixture ID: fixture-terminal-01
+# Description: Terminal command execution line with prompt
+# Translation Table: en-ueb-g1
+# Expected Cell Count: 11
+# Expected Braille Cells: ⠈⠎⠀⠑⠉⠓⠕⠀⠠⠕⠠⠅
+# Expected Dot Masks: [40, 14, 0, 17, 9, 19, 21, 0, 32, 21, 32, 5]
+# ---
+$ echo OK

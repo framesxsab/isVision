@@ -1,16 +1,26 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { PageShell } from "@/components/PageShell";
 import { Button } from "@/components/Button";
 import { deviceManager } from "@/modules/tactile-output/deviceManager";
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { setEnabled, isEnabled, uninstallPlugin, installPlugin, parseManifest } from "@/modules/tactile-output/registry";
 import { createLoggingSink } from "@/modules/tactile-output/plugin";
+import { bridgeClient } from "@/core/bridge/bridgeClient";
+import type { RuntimeDiagnostics } from "@/core/bridge/bridgeTypes";
+import {
+  getDesktopShortcutStatus,
+  type GlobalShortcutStatusReport,
+} from "@/core/platform/desktopShortcuts";
 
 export default function DeviceDiagnosticsPage() {
   const [current, setCurrent] = useState<string | null>(deviceManager.getCurrentName());
   const [messages, setMessages] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [nativeDiag, setNativeDiag] = useState<RuntimeDiagnostics | null>(null);
+  const [shortcutStatus, setShortcutStatus] = useState<GlobalShortcutStatusReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [exportedJson, setExportedJson] = useState<string | null>(null);
   const announce = useAnnounce();
 
   const devices = deviceManager.list();
@@ -91,6 +101,59 @@ export default function DeviceDiagnosticsPage() {
     }
   }, [announce]);
 
+  const refreshDiagnostics = useCallback(async () => {
+    setDiagLoading(true);
+    try {
+      const [diag, shortcuts] = await Promise.all([
+        bridgeClient.getDiagnostics(),
+        getDesktopShortcutStatus(),
+      ]);
+      setNativeDiag(diag);
+      setShortcutStatus(shortcuts);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to fetch diagnostics";
+      setError(msg);
+    } finally {
+      setDiagLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshDiagnostics();
+  }, [refreshDiagnostics]);
+
+  const handleExportDiagnostics = useCallback(async () => {
+    try {
+      const json = await bridgeClient.exportDiagnostics();
+      setExportedJson(json);
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `isvision-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      announce("Content-safe diagnostics exported successfully.");
+    } catch {
+      announce("Failed to export diagnostics.", "assertive");
+    }
+  }, [announce]);
+
+  const handleRestartSidecar = useCallback(async () => {
+    try {
+      announce("Restarting companion sidecar...");
+      const ok = await bridgeClient.restartSidecar();
+      if (ok) {
+        announce("Companion restarted successfully.");
+        await refreshDiagnostics();
+      } else {
+        announce("Companion restart returned failure.", "assertive");
+      }
+    } catch {
+      announce("Companion restart failed.", "assertive");
+    }
+  }, [announce, refreshDiagnostics]);
+
   return (
     <PageShell title="Device Diagnostics" accent="emerald">
       <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
@@ -160,8 +223,115 @@ export default function DeviceDiagnosticsPage() {
           <div aria-live="polite" aria-atomic="true" className="sr-only">{messages[messages.length - 1] ?? ""}</div>
         </section>
 
+        <section aria-labelledby="native-diag-heading" className="surface-panel border border-surface-border rounded-2xl p-5">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div>
+              <h2 id="native-diag-heading" className="text-lg font-semibold text-stone-50">Native Runtime Supervisor & Bridge Diagnostics</h2>
+              <p className="text-sm text-stone-400 mt-1">Authoritative hardware state, process supervisor health, and protocol negotiation.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" onClick={refreshDiagnostics} disabled={diagLoading} aria-label="Refresh diagnostics">
+                {diagLoading ? "Refreshing..." : "Refresh"}
+              </Button>
+              <Button variant="secondary" onClick={handleExportDiagnostics} aria-label="Export content-safe diagnostics JSON">
+                Export diagnostics
+              </Button>
+              <Button variant="ghost" onClick={handleRestartSidecar} aria-label="Restart companion sidecar process">
+                Restart companion
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+            <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+              <span className="text-xs text-stone-500 uppercase tracking-wider font-semibold">Versions & Protocol</span>
+              <p className="text-stone-300"><span className="text-stone-400">Desktop:</span> {nativeDiag?.desktopVersion ?? "0.3.0-rc"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Companion:</span> {nativeDiag?.companionVersion ?? "Unknown"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Bridge Protocol:</span> {nativeDiag?.protocolVersion ?? "Unknown"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Transport:</span> {nativeDiag?.runtimeTransport ?? "Unknown"}</p>
+            </div>
+
+            <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+              <span className="text-xs text-stone-500 uppercase tracking-wider font-semibold">Process Supervisor</span>
+              <p className="text-stone-300"><span className="text-stone-400">Status:</span> {nativeDiag?.sidecarStatus ?? "Unknown"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Restarts:</span> {nativeDiag?.restartCount ?? 0} / {nativeDiag?.maxRestarts ?? 3}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Integrity:</span> {nativeDiag?.integrityVerified ? "SHA-256 Verified" : "Unverified / Dev Mode"}</p>
+              <p className="text-stone-300 truncate" title={nativeDiag?.sidecarSha256}><span className="text-stone-400">Digest:</span> {nativeDiag?.sidecarSha256 ? `${nativeDiag.sidecarSha256.slice(0, 16)}...` : "None"}</p>
+            </div>
+
+            <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+              <span className="text-xs text-stone-500 uppercase tracking-wider font-semibold">Hardware Adapter</span>
+              <p className="text-stone-300"><span className="text-stone-400">Requested:</span> {nativeDiag?.adapterRequested ?? "auto"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Active:</span> {nativeDiag?.adapterActive ?? "none"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Simulation:</span> {nativeDiag?.simulationMode ? "Yes (Mock Display)" : "No (Physical)"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Device:</span> {nativeDiag?.deviceName ?? "Unknown"}</p>
+            </div>
+
+            <div className="surface-card border border-surface-border rounded-xl p-3 space-y-1">
+              <span className="text-xs text-stone-500 uppercase tracking-wider font-semibold">BrlAPI & Physical State</span>
+              <p className="text-stone-300"><span className="text-stone-400">BrlAPI:</span> {nativeDiag?.brlapiInstalled ? "Available" : "Not installed"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">BRLTTY Daemon:</span> {nativeDiag?.brlttyReachable ? "Reachable" : "Unreachable"}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Physical Display:</span> {nativeDiag?.physicalDisplayConnected ? "Connected" : (nativeDiag?.simulationMode ? "Simulation Only" : "Not connected")}</p>
+              <p className="text-stone-300"><span className="text-stone-400">Dimensions:</span> {nativeDiag?.cellCount ?? 0} cells · {nativeDiag?.dotCount ?? 8} dots</p>
+            </div>
+          </div>
+
+          {nativeDiag?.lastError && (
+            <div className="mt-4 p-3 rounded-xl bg-rose-950/60 border border-rose-800 text-sm text-rose-300" role="alert">
+              <p className="font-semibold">Last Runtime Error: {nativeDiag.lastErrorCode ?? "RUNTIME_ERROR"}</p>
+              <p className="text-xs mt-1 text-rose-200">{nativeDiag.lastError}</p>
+            </div>
+          )}
+
+          {exportedJson && (
+            <div className="mt-4">
+              <h3 className="text-xs font-semibold text-stone-400 uppercase tracking-wider">Exported Diagnostics Preview</h3>
+              <pre className="text-xs text-stone-300 mt-1 bg-surface-2 border border-surface-border rounded-lg p-3 overflow-auto max-h-48">{exportedJson}</pre>
+            </div>
+          )}
+        </section>
+
+        <section
+          aria-labelledby="shortcuts-diag-heading"
+          className="surface-panel border border-surface-border rounded-2xl p-5"
+          data-testid="desktop-shortcuts-status"
+        >
+          <h2 id="shortcuts-diag-heading" className="text-lg font-semibold text-stone-50">
+            Desktop Global Shortcuts
+          </h2>
+          <p className="text-sm text-stone-400 mt-1">
+            {shortcutStatus?.supported
+              ? "System-wide shortcuts capture clipboard text cleanly even while focus is outside isVision."
+              : "Browser/PWA runtime detected — global OS shortcuts require the Tauri Desktop shell."}
+          </p>
+          <ul className="mt-4 space-y-2" aria-label="Global shortcut registration status">
+            {(shortcutStatus?.shortcuts ?? []).map((s) => (
+              <li
+                key={s.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 surface-card border border-surface-border rounded-xl p-3 text-sm"
+              >
+                <div>
+                  <span className="font-mono text-primary-300 font-semibold">{s.accelerator}</span>
+                  <p className="text-xs text-stone-300 mt-0.5">{s.description}</p>
+                </div>
+                <span
+                  className={`text-xs px-2.5 py-1 rounded-full border self-start sm:self-center ${
+                    s.registered
+                      ? "text-emerald-300 border-emerald-400/30 bg-emerald-500/10"
+                      : "text-amber-300 border-amber-400/30 bg-amber-500/10"
+                  }`}
+                >
+                  {s.registered
+                    ? "Registered"
+                    : s.conflictReason || "Unavailable in Web mode"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <section aria-labelledby="diag-heading" className="surface-panel border border-surface-border rounded-2xl p-5">
-          <h2 id="diag-heading" className="text-lg font-semibold text-stone-50">Diagnostics</h2>
+          <h2 id="diag-heading" className="text-lg font-semibold text-stone-50">Local Device Registry (In-Memory Sinks)</h2>
           <pre className="text-xs text-stone-400 mt-2 overflow-auto">{JSON.stringify(deviceManager.diagnostics(), null, 2)}</pre>
         </section>
       </div>

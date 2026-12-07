@@ -323,4 +323,54 @@ describe("SpeechEngine", () => {
     expect(() => engine.interrupt("nope")).not.toThrow();
     expect(engine.speaking).toBe(false);
   });
+
+  describe("Screen Reader Mode", () => {
+    it("suppresses Web Speech TTS when screenReaderMode is enabled", () => {
+      const synth = makeSynth();
+      stubSpeech(synth);
+      const engine = createSpeechEngineForTest();
+
+      engine.setScreenReaderMode(true);
+      expect(engine.isScreenReaderMode()).toBe(true);
+
+      engine.speak("should not speak");
+      engine.interrupt("also suppressed");
+
+      expect(synth.speak).not.toHaveBeenCalled();
+      expect(engine.speaking).toBe(false);
+    });
+
+    it("cancels active speech immediately when screenReaderMode is enabled", () => {
+      const synth = makeSynth();
+      stubSpeech(synth);
+      const engine = createSpeechEngineForTest();
+
+      engine.speak("currently reading");
+      expect(synth.speak).toHaveBeenCalledTimes(1);
+      expect(engine.speaking).toBe(true);
+
+      engine.setScreenReaderMode(true);
+
+      expect(synth.cancel).toHaveBeenCalledTimes(1);
+      expect(engine.speaking).toBe(false);
+    });
+
+    it("resumes Web Speech TTS cleanly when screenReaderMode is disabled", () => {
+      const synth = makeSynth();
+      stubSpeech(synth);
+      const engine = createSpeechEngineForTest();
+
+      engine.setScreenReaderMode(true);
+      engine.speak("muted");
+      expect(synth.speak).not.toHaveBeenCalled();
+
+      engine.setScreenReaderMode(false);
+      expect(engine.isScreenReaderMode()).toBe(false);
+
+      engine.speak("back online");
+      expect(synth.speak).toHaveBeenCalledTimes(1);
+      expect(getUtterance(synth, 0).text).toBe("back online");
+      expect(engine.speaking).toBe(true);
+    });
+  });
 });

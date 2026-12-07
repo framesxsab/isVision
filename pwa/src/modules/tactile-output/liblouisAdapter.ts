@@ -40,6 +40,10 @@ export const LIBLOUIS_TABLES = {
   "en-g1": "unicode.dis,en-ueb-g1.ctb",
   "fr-g2": "unicode.dis,fr-bfu-g2.ctb",
   "de-g2": "unicode.dis,de-de-g2.ctb",
+  "en-comp8": "unicode.dis,en-us-comp8.ctb",
+  "es-g1": "unicode.dis,es-g1.ctb",
+  "hi-g1": "unicode.dis,hi-in-g1.utb",
+  nemeth: "unicode.dis,nemeth.ctb",
 } as const satisfies Record<string, string>;
 
 export type LiblouisTableId = keyof typeof LIBLOUIS_TABLES;
