@@ -1,6 +1,8 @@
-# isVision (`v1.0.0-rc`)
+# isVision (`v1.0.1`)
 
 An open-source, offline-capable accessibility platform for blind and visually impaired users — combining structured document reading, Liblouis braille translation, camera & local OCR/VLM assistance, OS-wide cursor exploration, personal memory tagging, and an open-source plugin SDK across a W3C Progressive Web App and standalone Windows x64 Desktop Shell.
+
+> **Try Instant Web PWA**: [**https://framesxsab.github.io/isVision/**](https://framesxsab.github.io/isVision/) — one-click HTTPS browser access with 100% local on-device execution (offline Liblouis Braille, Tesseract OCR, PDF.js, Personal Vault) and zero Windows SmartScreen friction.
 
 ---
 
@@ -12,10 +14,11 @@ isVision addresses these barriers with a canonical `AccessibleDocument` intermed
 
 ---
 
-## 2. Core Platform Capabilities (`v1.0.0-rc`)
+## 2. Core Platform Capabilities (`v1.0.1`)
 
 ### Accessibility-First Reading, Braille & Voice Core
 
+- **v1.0.1 Accessibility Ergonomics Polish**: High-contrast **Skip-to-main** link (`#main-content`), deterministic `<Suspense>` route focus sync (`useRouteAnnounce.ts`), WCAG 2.2 Focus Not Obscured (`scroll-padding` & sticky `KioskSessionBar` clearance), **1-action Screen Reader fast start** in Onboarding Step 1, `Escape`-to-close disclosure/form focus restoration, roving-tabindex toolbar/tablist parity (`rovingFocus.ts`), and `AriaLive` deduplication (`AriaLive.tsx`).
 - **Screen Reader Mode (`Alt+Shift+S`)**: Available in Onboarding Step 1, Settings, and globally via `Alt+Shift+S`. Suppresses built-in Web Speech TTS immediately so NVDA, JAWS, Narrator, or VoiceOver handle speech without double-talking, while keeping `aria-live` announcements, earcons, haptics, and Braille output active.
 - **Focused 4-Item Primary Navigation**: Top-level navigation keeps daily workflows concise (**Reader**, **AI Vision**, **Tactile Output**, **Settings**), with secondary and developer routes grouped inside a collapsed-by-default **Advanced / Developer** disclosure.
 - **3-Tier Offline PDF & Local File Import**: Parses `.md`, `.txt`, `.html`, `.docx`, `.epub`, `.pdf`, and source code files 100% locally (`fileImporter.ts`, `pdfImporter.ts`) with three PDF tiers (Tagged `getStructTree()`, Untagged visual reading-order fallback, and Scanned/Image-Only on-device OCR via `/pdf/` + `/ocr/`), persistent IndexedDB library storage, reading-position restoration, and bookmarks.
@@ -93,19 +96,19 @@ isVision addresses these barriers with a canonical `AccessibleDocument` intermed
 
 ---
 
-## 4. Measured Evidence (`v1.0.0-rc`)
+## 4. Measured Evidence (`v1.0.1`)
 
 Every claim in isVision is separated into explicit verification tiers (see [`docs/release-evidence-v1.0.0.md`](docs/release-evidence-v1.0.0.md)):
 
 | Verification Tier | Measured Metric | Result | Status |
 |---|---|---|---|
-| **AUTOMATED-TESTED** | Frontend Unit & Integration Tests (Vitest) | **486 passed** (56 test files, 0 failed) | Verified |
+| **AUTOMATED-TESTED** | Frontend Unit & Integration Tests (Vitest) | **496 passed** (58 test files, 0 failed) | Verified |
 | **AUTOMATED-TESTED** | Clinical & Accessibility Benchmark (`clinicalEvaluation.test.ts`) | **18/18** clinical/stress + **2/2** discharge fixtures (`100%` kind & Rx field accuracy) | Verified |
 | **AUTOMATED-TESTED** | Voice Command Benchmark (`voiceEvaluation.test.ts`) | **27/27** utterances (`0.00%` False Execution Rate) | Verified |
-| **AUTOMATED-TESTED** | Automated Axe-Core A11y & E2E Checks (Playwright) | **126 passed**, **0 failed**, **0 detected axe-core violations** | Verified |
+| **AUTOMATED-TESTED** | Automated Axe-Core A11y & E2E Checks (Playwright) | **132 passed**, **0 failed**, **0 detected axe-core violations** | Verified |
 | **AUTOMATED-TESTED** | Rust Desktop Core & UIA Inspector (`cargo test`) | **12 passed**, **0 failed** | Verified |
 | **AUTOMATED-TESTED** | Companion Protocol, Auth, Preflight & Input Mapping (Python) | **81 passed**, **1 skipped** (Real BRLTTY) | Verified |
-| **PACKAGED-TESTED** | PWA Main Entry Chunk (`index-CL1yoi8_.js`) | **297.02 kB** (`297,020` bytes raw; `93.86 kB` gzip; 0 TS errors) | Verified |
+| **PACKAGED-TESTED** | PWA Main Entry Chunk (`index-1VvRIhe9.js`) | **299.87 kB** (`94.71 kB` gzip; 0 TS errors; subpath `/isVision/` + `404.html` verified) | Verified |
 | **PACKAGED-TESTED** | Desktop Standalone Binary (`v1.0.0-rc`) | **19.50 MB** (`20,446,208` bytes, `dist/isvision-desktop-1.0.0-windows-x64.exe`) | Verified |
 | **PACKAGED-TESTED** | Automated Release & Offline Asset Preflight | **PASSED (0 error(s))** (`tables/` 36, `ocr/` 8, `pdf/` 1) | Verified |
 | **DEPLOYED-TESTED** | Local Bridge Roundtrip Latency | `0.469 ms` p50 / `0.896 ms` p95 (100 samples) | Verified |
@@ -133,7 +136,8 @@ Every claim in isVision is separated into explicit verification tiers (see [`doc
 
 ### Web PWA
 
-Serve `pwa/dist` over HTTPS (or run `npm run dev` in `pwa/` for local development) in Chrome, Edge, or Safari, and choose **Install isVision** when prompted.
+- **Try Instant Web PWA (GitHub Pages)**: Open [**https://framesxsab.github.io/isVision/**](https://framesxsab.github.io/isVision/) in Chrome, Edge, or Safari for instant one-click access with 100% local on-device execution (Liblouis Braille, Tesseract OCR, PDF.js, Personal Vault) and zero Windows SmartScreen friction. Choose **Install isVision** when prompted.
+- **Self-Hosted / Subpath Build**: Run `npm run build` in `pwa/` for root `"/"` hosting, or set `VITE_BASE_PATH=/isVision/` for GitHub Pages / subpath hosting (emits `dist/404.html` SPA fallback automatically).
 
 ---
 

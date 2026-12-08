@@ -164,12 +164,20 @@ export default function HardwareEmulatorPage() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3">
+      <header
+        style={{ top: "var(--kiosk-bar-height, 0px)" }}
+        className="sticky z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3"
+      >
         <div className="flex items-center justify-between max-w-2xl mx-auto">
           <Button variant="ghost" onClick={() => navigate(-1)} aria-label="Back">
             <IconArrowLeft className="w-5 h-5 inline mr-1" /> Back
           </Button>
-          <h1 className="text-lg font-bold text-white">Hardware Emulator</h1>
+          <h1
+            tabIndex={-1}
+            className="text-lg font-bold text-white rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
+          >
+            Hardware Emulator
+          </h1>
           <div className="w-16" />
         </div>
       </header>

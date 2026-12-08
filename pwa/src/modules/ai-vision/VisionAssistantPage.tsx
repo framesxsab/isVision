@@ -121,6 +121,9 @@ export default function VisionAssistantPage() {
   const [qaTurns, setQaTurns] = useState<VisionQaTurn[]>([]);
   const [qaBusy, setQaBusy] = useState(false);
   const lastAnnouncedMatchIdRef = useRef<string | null>(null);
+  const saveVaultTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const saveVaultLabelRef = useRef<HTMLInputElement | null>(null);
+  const exploreLayoutTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const highStakesExtraction = useMemo(
     () =>
@@ -242,6 +245,17 @@ export default function VisionAssistantPage() {
     return () => window.removeEventListener(VAULT_UPDATED_EVENT, handleVaultUpdate);
   }, [evaluateVaultMatch]);
 
+  const closeSaveVaultForm = useCallback(() => {
+    setSaveVaultOpen(false);
+    requestAnimationFrame(() => saveVaultTriggerRef.current?.focus());
+  }, []);
+
+  useEffect(() => {
+    if (!saveVaultOpen) return;
+    const frame = requestAnimationFrame(() => saveVaultLabelRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [saveVaultOpen]);
+
   const openSaveToVaultForm = useCallback(() => {
     const firstLine =
       description
@@ -281,6 +295,7 @@ export default function VisionAssistantPage() {
       setSaveVaultOpen(false);
       setVaultSaveFeedback(`Saved "${saved.label}" to Personal Item Vault.`);
       announce(`Saved ${saved.label} to your Personal Item Vault.`, "polite");
+      requestAnimationFrame(() => saveVaultTriggerRef.current?.focus());
       await evaluateVaultMatch();
     },
     [
@@ -829,9 +844,11 @@ export default function VisionAssistantPage() {
               </button>
               {ocrLayout && ocrLayout.lines.length > 0 && (
                 <button
+                  ref={exploreLayoutTriggerRef}
                   type="button"
                   onClick={() => setExploreLayoutOpen((open) => !open)}
                   aria-expanded={exploreLayoutOpen}
+                  aria-controls="vision-explore-layout-panel"
                   data-testid="vision-explore-layout-btn"
                   className={`min-h-touch px-3 py-2 rounded-lg text-sm font-medium border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors ${
                     exploreLayoutOpen
@@ -855,9 +872,11 @@ export default function VisionAssistantPage() {
                 Send to Tactile
               </button>
               <button
+                ref={saveVaultTriggerRef}
                 type="button"
                 onClick={openSaveToVaultForm}
                 aria-expanded={saveVaultOpen}
+                aria-controls="vision-quick-save-vault-form"
                 data-testid="vision-save-to-vault-btn"
                 className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-primary-800 hover:bg-primary-700 text-white border border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
               >
@@ -896,7 +915,15 @@ export default function VisionAssistantPage() {
 
             {saveVaultOpen && (
               <form
+                id="vision-quick-save-vault-form"
                 onSubmit={(e) => void handleQuickSaveToVault(e)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeSaveVaultForm();
+                  }
+                }}
                 data-testid="vision-quick-save-vault"
                 className="mt-3 p-3.5 rounded-xl bg-surface-2/80 border border-surface-border space-y-2.5"
               >
@@ -909,6 +936,7 @@ export default function VisionAssistantPage() {
                       Label *
                     </label>
                     <input
+                      ref={saveVaultLabelRef}
                       id="vision-vault-label"
                       type="text"
                       value={vaultLabelInput}
@@ -967,14 +995,14 @@ export default function VisionAssistantPage() {
                   <button
                     type="submit"
                     data-testid="vision-vault-confirm-save"
-                    className="min-h-touch px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white"
+                    className="min-h-touch px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
                   >
                     Confirm Save
                   </button>
                   <Button
                     type="button"
                     variant="ghost"
-                    onClick={() => setSaveVaultOpen(false)}
+                    onClick={closeSaveVaultForm}
                     className="text-xs"
                   >
                     Cancel
@@ -984,7 +1012,18 @@ export default function VisionAssistantPage() {
             )}
 
             {exploreLayoutOpen && ocrLayout && (
-              <div className="mt-4 pt-3 border-t border-surface-border space-y-2">
+              <div
+                id="vision-explore-layout-panel"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setExploreLayoutOpen(false);
+                    requestAnimationFrame(() => exploreLayoutTriggerRef.current?.focus());
+                  }
+                }}
+                className="mt-4 pt-3 border-t border-surface-border space-y-2"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-300">
                     Explore Layout by Touch / Pointer

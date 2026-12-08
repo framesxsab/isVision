@@ -18,19 +18,20 @@
 // language) only fetch the new table.
 
 import { createCell, type BrailleCell } from "./brailleFrames";
+import { resolvePublicAssetUrl } from "../../core/platform/assetUrl";
 
-const SCRIPT_URL = "/liblouis/easy-api.js";
+const SCRIPT_URL = resolvePublicAssetUrl("liblouis/easy-api.js");
 // The Worker is spawned from a blob: URL, so any relative path it tries to
 // fetch (importScripts or table-file XHR) would resolve against the blob
-// origin — invalid. Path-absolute URLs sidestep that: the Worker inherits the
-// parent document's origin, so '/tables/foo' lands on '<origin>/tables/foo'.
+// origin — invalid.
 //
-// EasyApiAsync also concatenates window.location.origin + "/" + capi/easyapi,
-// so we omit the leading slash on those two to avoid a double slash; the
-// table URL is consumed verbatim by the dynamic loader and needs the slash.
-const CAPI_URL = "liblouis/build-no-tables-utf16.js";
-const EASYAPI_URL = "liblouis/easy-api.js";
-const TABLES_URL = "/tables/";
+// EasyApiAsync concatenates window.location.origin + "/" + capi/easyapi/tableurl,
+// so we strip the leading slash on those three values to avoid a double slash
+// while still preserving any subpath prefix (e.g. "isVision/tables/").
+const stripLeadingSlash = (url: string) => url.replace(/^\/+/, "");
+const CAPI_URL = stripLeadingSlash(resolvePublicAssetUrl("liblouis/build-no-tables-utf16.js"));
+const EASYAPI_URL = stripLeadingSlash(resolvePublicAssetUrl("liblouis/easy-api.js"));
+const TABLES_URL = stripLeadingSlash(resolvePublicAssetUrl("tables/"));
 
 // Liblouis table identifiers (comma-separated chains as the API expects them).
 // Each entry is the table file plus unicode.dis so the worker returns U+2800

@@ -4,8 +4,19 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "path";
 import { webcrypto } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
+
+function normalizeBasePath(raw?: string): string {
+  const trimmed = (raw ?? "/").trim();
+  if (!trimmed || trimmed === "/") return "/";
+  const stripped = trimmed.replace(/^\/+/, "").replace(/\/+$/, "");
+  return stripped ? `/${stripped}/` : "/";
+}
+
+const basePath = normalizeBasePath(process.env.VITE_BASE_PATH);
+const withBase = (relativePath: string): string =>
+  `${basePath}${relativePath.replace(/^\/+/, "")}`;
 
 // Read package.json version at config-time — safe because vite.config.ts runs
 // in Node, not in the browser.
@@ -25,6 +36,7 @@ Object.defineProperty(globalThis, "crypto", {
 });
 
 export default defineConfig({
+  base: basePath,
   define: {
     __BUILD_VERSION__: JSON.stringify(pkg.version as string),
     __BUILD_TIMESTAMP__: JSON.stringify(new Date().toISOString()),
@@ -53,6 +65,8 @@ export default defineConfig({
     },
     react(),
     VitePWA({
+      base: basePath,
+      scope: basePath,
       registerType: "prompt",
       includeAssets: ["icons/*.svg", "sounds/*.mp3"],
       manifest: {
@@ -64,15 +78,16 @@ export default defineConfig({
         background_color: "#0f0d1a",
         display: "standalone",
         orientation: "portrait",
-        start_url: "/",
+        scope: basePath,
+        start_url: basePath,
         icons: [
           {
-            src: "/icons/icon.svg",
+            src: withBase("icons/icon.svg"),
             sizes: "any",
             type: "image/svg+xml",
           },
           {
-            src: "/icons/icon.svg",
+            src: withBase("icons/icon.svg"),
             sizes: "any",
             type: "image/svg+xml",
             purpose: "any maskable",
@@ -85,19 +100,19 @@ export default defineConfig({
           {
             name: "Accessible Reader",
             short_name: "Reader",
-            url: "/reader",
+            url: withBase("reader"),
             description: "Read and navigate structured documents",
           },
           {
             name: "Tactile Lab",
             short_name: "Tactile",
-            url: "/tactile-output",
+            url: withBase("tactile-output"),
             description: "Braille translation and tactile output",
           },
           {
             name: "AI Vision",
             short_name: "Vision",
-            url: "/ai-vision",
+            url: withBase("ai-vision"),
             description: "Camera-based scene description",
           },
         ],
@@ -105,12 +120,12 @@ export default defineConfig({
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,mp3}"],
         // Keep large WASM/OCR/PDF runtimes out of the install-time precache and
-        // cache them on first use instead.
-        globIgnores: ["**/liblouis/**", "**/ocr/**", "**/pdf/**"],
+        // cache them on first use instead. Exclude 404.html SPA fallback.
+        globIgnores: ["**/liblouis/**", "**/ocr/**", "**/pdf/**", "404.html"],
         runtimeCaching: [
           {
-            urlPattern: ({ url }) =>
-              url.pathname.startsWith("/liblouis/") || url.pathname.startsWith("/tables/"),
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin && /\/(?:liblouis|tables)\//.test(url.pathname),
             handler: "CacheFirst",
             options: {
               cacheName: "liblouis-assets-v1",
@@ -119,7 +134,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }) => url.pathname.startsWith("/ocr/"),
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/ocr\//.test(url.pathname),
             handler: "CacheFirst",
             options: {
               cacheName: "ocr-assets-v1",
@@ -128,7 +143,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }) => url.pathname.startsWith("/pdf/"),
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/pdf\//.test(url.pathname),
             handler: "CacheFirst",
             options: {
               cacheName: "pdf-assets-v1",
@@ -139,6 +154,19 @@ export default defineConfig({
         ],
       },
     }),
+    {
+      name: "github-pages-spa-404",
+      apply: "build",
+      closeBundle() {
+        if (basePath === "/") return;
+        const distDir = path.resolve(__dirname, "dist");
+        const indexPath = path.join(distDir, "index.html");
+        const fallbackPath = path.join(distDir, "404.html");
+        if (existsSync(indexPath)) {
+          copyFileSync(indexPath, fallbackPath);
+        }
+      },
+    },
   ],
   resolve: {
     alias: {

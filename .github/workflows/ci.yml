@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0.2.0-prep]
   pull_request:
-    branches: [main]
+    branches: [main, v0.2.0-prep]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -25,33 +25,20 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: pwa/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Guard against VITE_*-prefixed secrets
-        run: npm run check-env
+      - name: Prepare offline assets and guard against VITE_*-prefixed secrets
+        run: npm run prebuild
 
-      - name: Tests
-        run: npm test
+      - name: Unit & integration tests (Vitest)
+        run: npx vitest run --pool=forks --poolOptions.forks.maxForks=2
 
-      - name: Tests with coverage
-        run: npm run test:coverage 2>/dev/null || npx vitest run --coverage 2>/dev/null || echo "coverage skipped"
-
-      - name: Upload coverage to Codecov
-        if: always()
-        uses: codecov/codecov-action@v4
-        with:
-          files: ./coverage/lcov.info,./coverage/coverage-final.json
-          fail_ci_if_error: false
-          verbose: false
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-      - name: Build (also re-runs the env-leak check via prebuild)
+      - name: Build (tsc -b + Vite production bundle)
         run: npm run build
 
       - name: Upload build artifact
@@ -73,7 +60,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: pwa/package-lock.json
 
@@ -95,7 +82,7 @@ jobs:
         run: npm run build
 
       - name: Run axe-core suite against every route
-        run: npm run test:a11y
+        run: npx playwright test --workers=2
 
       - name: Upload Playwright report
         if: always()
@@ -104,6 +91,7 @@ jobs:
           name: playwright-report-${{ github.sha }}
           path: pwa/playwright-report
           retention-days: 7
+          if-no-files-found: ignore
 
   bridge:
     name: OS bridge — protocol, braille, tactile_serve (Python)
@@ -117,11 +105,3 @@ jobs:
 
       - name: Run Python test suite
         run: python -m unittest discover -s tests
-
-      - name: Upload Python coverage (if any)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: python-tests-${{ github.sha }}
-          path: coverage.xml
-          retention-days: 7

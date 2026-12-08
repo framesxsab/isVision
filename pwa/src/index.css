@@ -4,7 +4,7 @@
 
 @layer utilities {
   .pb-nav {
-    padding-bottom: calc(6.25rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px));
   }
   .pb-nav-action {
     padding-bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px));
@@ -34,8 +34,24 @@
 }
 
 @layer base {
+  :root {
+    --kiosk-bar-height: 0px;
+    --sticky-header-height: 76px;
+    --bottom-nav-height: 112px;
+  }
+
   html {
     background: #07090c;
+    scroll-padding-top: calc(
+      var(--kiosk-bar-height, 0px) + var(--sticky-header-height, 76px) + 16px
+    );
+    scroll-padding-bottom: calc(
+      var(--bottom-nav-height, 112px) + env(safe-area-inset-bottom, 0px) + 16px
+    );
+  }
+
+  html.kiosk-active {
+    --kiosk-bar-height: 64px;
   }
 
   body {
@@ -58,6 +74,26 @@
     outline: 3px solid #fb923c;
     outline-offset: 3px;
     border-radius: 6px;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="switch"],
+  [tabindex]:not([tabindex="-1"]),
+  section,
+  #main-content {
+    scroll-margin-top: calc(
+      var(--kiosk-bar-height, 0px) + var(--sticky-header-height, 76px) + 16px
+    );
+    scroll-margin-bottom: calc(
+      var(--bottom-nav-height, 112px) + env(safe-area-inset-bottom, 0px) + 16px
+    );
   }
 
   button,
@@ -125,4 +161,21 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.high-contrast *:focus-visible {
+  outline: 3px solid #ffff00 !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 5px #000000;
+}
+
+.high-contrast label:focus-within {
+  outline: 3px solid #ffff00 !important;
+  outline-offset: 2px;
+}
+
+.high-contrast .skip-link:focus {
+  background-color: #000000 !important;
+  color: #ffff00 !important;
+  border: 2px solid #ffff00 !important;
 }

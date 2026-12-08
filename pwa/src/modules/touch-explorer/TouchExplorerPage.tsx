@@ -24,6 +24,7 @@ import { PageShell, sectionCard } from "@/components/PageShell";
 import { Button } from "@/components/Button";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { useAnnounce } from "@/core/a11y/AriaLive";
+import { getNextRovingIndex } from "@/core/a11y/rovingFocus";
 import { describeElement } from "@/core/utils/elementDescriber";
 import {
   SAMPLE_PRESCRIPTION_OCR_LAYOUT,
@@ -33,6 +34,34 @@ import { KIOSK_WIPE_EVENT } from "@/core/privacy/kioskSession";
 
 /** How far each arrow-key press moves the virtual exploration cursor */
 const CURSOR_STEP_PX = 48;
+
+type ExplorerMode = "sandbox" | "document" | "os";
+
+const EXPLORER_MODES: ReadonlyArray<{
+  id: ExplorerMode;
+  label: string;
+  testId: string;
+  announcement: string;
+}> = [
+  {
+    id: "sandbox",
+    label: "UI Elements Sandbox",
+    testId: "touch-mode-sandbox",
+    announcement: "UI Elements Sandbox mode active.",
+  },
+  {
+    id: "document",
+    label: "Captured Document Layout",
+    testId: "touch-mode-document",
+    announcement: "Captured Document Layout mode active.",
+  },
+  {
+    id: "os",
+    label: "OS-Wide Explorer",
+    testId: "touch-mode-os",
+    announcement: "OS-Wide Cursor Explorer mode active.",
+  },
+];
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -57,12 +86,31 @@ export default function TouchExplorerPage() {
   const modeParam = searchParams.get("mode");
   const wantsDocumentMode = modeParam === "document";
   const wantsOsMode = modeParam === "os";
-  const [explorerMode, setExplorerMode] = useState<"sandbox" | "document" | "os">(
+  const [explorerMode, setExplorerMode] = useState<ExplorerMode>(
     wantsDocumentMode || activeLayout
       ? "document"
       : wantsOsMode
         ? "os"
         : "sandbox"
+  );
+  const modeButtonRefs = useRef<Record<ExplorerMode, HTMLButtonElement | null>>({
+    sandbox: null,
+    document: null,
+    os: null,
+  });
+
+  const handleModeToolbarKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+      const nextIndex = getNextRovingIndex(e.key, index, EXPLORER_MODES.length);
+      if (nextIndex === null) return;
+      const targetMode = EXPLORER_MODES[nextIndex];
+      if (!targetMode) return;
+      e.preventDefault();
+      setExplorerMode(targetMode.id);
+      modeButtonRefs.current[targetMode.id]?.focus();
+      announce(targetMode.announcement, "polite");
+    },
+    [announce]
   );
 
   useEffect(() => {
@@ -215,58 +263,37 @@ export default function TouchExplorerPage() {
       {/* Mode switcher: UI Elements Sandbox vs Captured Document Layout */}
       <div className="px-4 pt-4 max-w-3xl w-full mx-auto">
         <div
-          role="group"
+          role="toolbar"
           aria-label="Touch Explorer mode"
           className="flex flex-wrap items-center gap-2"
         >
-          <button
-            type="button"
-            data-testid="touch-mode-sandbox"
-            aria-pressed={explorerMode === "sandbox"}
-            onClick={() => {
-              setExplorerMode("sandbox");
-              announce("UI Elements Sandbox mode active.", "polite");
-            }}
-            className={`min-h-touch px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
-              explorerMode === "sandbox"
-                ? "bg-primary-800 border-primary-400 text-white"
-                : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
-            }`}
-          >
-            UI Elements Sandbox
-          </button>
-          <button
-            type="button"
-            data-testid="touch-mode-document"
-            aria-pressed={explorerMode === "document"}
-            onClick={() => {
-              setExplorerMode("document");
-              announce("Captured Document Layout mode active.", "polite");
-            }}
-            className={`min-h-touch px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
-              explorerMode === "document"
-                ? "bg-primary-800 border-primary-400 text-white"
-                : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
-            }`}
-          >
-            Captured Document Layout
-          </button>
-          <button
-            type="button"
-            data-testid="touch-mode-os"
-            aria-pressed={explorerMode === "os"}
-            onClick={() => {
-              setExplorerMode("os");
-              announce("OS-Wide Cursor Explorer mode active.", "polite");
-            }}
-            className={`min-h-touch px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
-              explorerMode === "os"
-                ? "bg-primary-800 border-primary-400 text-white"
-                : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
-            }`}
-          >
-            OS-Wide Explorer
-          </button>
+          {EXPLORER_MODES.map((item, idx) => {
+            const active = explorerMode === item.id;
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  modeButtonRefs.current[item.id] = el;
+                }}
+                type="button"
+                data-testid={item.testId}
+                aria-pressed={active}
+                tabIndex={active ? 0 : -1}
+                onClick={() => {
+                  setExplorerMode(item.id);
+                  announce(item.announcement, "polite");
+                }}
+                onKeyDown={(e) => handleModeToolbarKeyDown(e, idx)}
+                className={`min-h-touch px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ${
+                  active
+                    ? "bg-primary-800 border-primary-400 text-white"
+                    : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -343,7 +370,8 @@ export default function TouchExplorerPage() {
           {/* Status bar showing current element */}
           {lastDescription && (
             <div
-              className="sticky top-[53px] z-20 bg-primary-500/15 border-b border-primary-400/20 backdrop-blur px-4 py-2 text-center"
+              style={{ top: "calc(var(--kiosk-bar-height, 0px) + 53px)" }}
+              className="sticky z-20 bg-primary-500/15 border-b border-primary-400/20 backdrop-blur px-4 py-2 text-center"
               role="status"
               aria-live="polite"
             >

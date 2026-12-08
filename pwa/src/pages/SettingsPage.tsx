@@ -431,7 +431,10 @@ export default function SettingsPage() {
           <p className="text-[11px] uppercase tracking-[0.2em] font-semibold text-primary-300">
             Preferences
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-stone-50 tracking-tight">
+          <h1
+            tabIndex={-1}
+            className="text-2xl sm:text-3xl font-bold text-stone-50 tracking-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:rounded"
+          >
             Settings
           </h1>
         </div>

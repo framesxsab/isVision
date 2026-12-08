@@ -10,6 +10,7 @@
 // keys() — that's deliberately cheap.
 
 import type { LiblouisTableId } from "@/modules/tactile-output/liblouisAdapter";
+import { resolvePublicAssetUrl } from "../platform/assetUrl";
 
 export type Status = "cached" | "missing" | "unknown";
 
@@ -30,7 +31,7 @@ export interface ReadinessReport {
   lastOnlineAt: number | null;
 }
 
-const tableUrl = (file: string) => `/tables/${file}`;
+const tableUrl = (file: string) => resolvePublicAssetUrl(`tables/${file}`);
 
 // Full recursive dependency closure for each exposed Liblouis table chain.
 // EasyApiAsync loads includes lazily from the worker; an entry table alone is
@@ -114,8 +115,8 @@ export const LIBLOUIS_TABLE_DEPENDENCIES: Record<LiblouisTableId, readonly strin
 };
 
 export const LIBLOUIS_RUNTIME_URLS = [
-  "/liblouis/easy-api.js",
-  "/liblouis/build-no-tables-utf16.js",
+  resolvePublicAssetUrl("liblouis/easy-api.js"),
+  resolvePublicAssetUrl("liblouis/build-no-tables-utf16.js"),
 ];
 
 // Bare `caches` doesn't resolve reliably under test stubs in some

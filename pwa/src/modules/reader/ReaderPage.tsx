@@ -895,12 +895,20 @@ export default function ReaderPage() {
   return (
     <div className="min-h-screen flex flex-col bg-surface-0">
       {/* Toolbar */}
-      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3">
+      <header
+        style={{ top: "var(--kiosk-bar-height, 0px)" }}
+        className="sticky z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3"
+      >
         <div className="flex items-center justify-between max-w-2xl mx-auto">
           <Button variant="ghost" onClick={() => navigate("/")} aria-label="Go back to home">
             <IconArrowLeft className="w-5 h-5 inline mr-1" /> Back
           </Button>
-          <h1 className="text-lg font-bold text-white">Reader</h1>
+          <h1
+            tabIndex={-1}
+            className="text-lg font-bold text-white rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
+          >
+            Reader
+          </h1>
           <div className="w-20" />
         </div>
       </header>
@@ -920,7 +928,6 @@ export default function ReaderPage() {
             className="flex-1 bg-gray-800 text-white border border-gray-600 rounded-xl px-4 py-3 min-h-touch focus:ring-2 focus:ring-primary-400 focus:outline-none"
             aria-label="URL to read"
             aria-describedby="url-hint"
-            autoFocus
           />
           <span id="url-hint" className="sr-only">
             Paste a webpage URL to read it accessibly

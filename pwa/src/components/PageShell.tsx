@@ -66,7 +66,10 @@ export function PageShell({
   return (
     <div className={`min-h-screen flex flex-col ${className}`}>
       {/* ── Header ─────────────────────────────────────────────── */}
-      <header className="sticky top-0 z-30 bg-surface-0/95 backdrop-blur-lg border-b border-surface-border">
+      <header
+        style={{ top: "var(--kiosk-bar-height, 0px)" }}
+        className="sticky z-30 bg-surface-0/95 backdrop-blur-lg border-b border-surface-border"
+      >
         {/* thin coloured accent line at the very top */}
         {accent && (
           <div
@@ -95,7 +98,10 @@ export function PageShell({
           </button>
 
           {/* Title */}
-          <h1 className="text-base font-semibold text-stone-100 tracking-tight truncate">
+          <h1
+            tabIndex={-1}
+            className="text-base font-semibold text-stone-100 tracking-tight truncate rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"
+          >
             {title}
           </h1>
 
@@ -137,7 +143,7 @@ export const toggleInactive =
 
 /** Shared textarea / readonly-output style. */
 export const textareaClass =
-  "w-full bg-surface-1 text-stone-100 border border-surface-border rounded-xl px-4 py-3 leading-relaxed placeholder:text-stone-600 focus:border-primary-400/60 focus:outline-none focus:ring-1 focus:ring-primary-400/40 transition-colors";
+  "w-full bg-surface-1 text-stone-100 border border-surface-border rounded-xl px-4 py-3 leading-relaxed placeholder:text-stone-600 focus:border-primary-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors";
 
 /** Shared section-card container. */
 export const sectionCard = "bg-surface-1 border border-surface-border rounded-2xl p-4 sm:p-5";

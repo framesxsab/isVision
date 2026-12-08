@@ -60,6 +60,7 @@ export function TabBar() {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setAdvancedOpen(false);
         toggleButtonRef.current?.focus();
       }
@@ -89,59 +90,8 @@ export function TabBar() {
     >
       <div
         ref={containerRef}
-        className="max-w-2xl mx-auto px-3 sm:px-4 pointer-events-auto"
+        className="max-w-2xl mx-auto px-3 sm:px-4 pointer-events-auto flex flex-col-reverse"
       >
-        {advancedOpen && (
-          <div
-            id="advanced-nav-panel"
-            role="region"
-            aria-label="Advanced and Developer tools"
-            className="mb-2 rounded-2xl bg-surface-1 border border-surface-border shadow-[0_14px_48px_-10px_rgba(0,0,0,0.85)] p-3 max-h-[60vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between px-2 pb-2 mb-2 border-b border-surface-border">
-              <span className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-300">
-                Advanced / Developer
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdvancedOpen(false);
-                  toggleButtonRef.current?.focus();
-                }}
-                className="text-xs font-medium text-stone-300 hover:text-stone-50 px-2 py-1 rounded focus-visible:ring-2 focus-visible:ring-primary-400"
-              >
-                Close
-              </button>
-            </div>
-            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {ADVANCED_NAV_ITEMS.map((item) => {
-                const basePath = item.path.split("?")[0];
-                const isActive = location.pathname === basePath;
-                return (
-                  <li key={item.path}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdvancedOpen(false);
-                        navigate(item.path);
-                      }}
-                      aria-current={isActive ? "page" : undefined}
-                      className={`w-full flex items-center justify-between gap-2 min-h-touch px-3 py-2 rounded-xl text-left text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ${
-                        isActive
-                          ? "bg-primary-500/20 text-primary-200 ring-1 ring-primary-400/40"
-                          : "text-stone-200 hover:text-stone-50 hover:bg-white/10"
-                      }`}
-                    >
-                      <span>{item.label}</span>
-                      <span className="text-[11px] text-stone-400">{item.category}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
-
         <div
           className="
             relative
@@ -211,6 +161,57 @@ export function TabBar() {
             </span>
           </button>
         </div>
+
+        {advancedOpen && (
+          <div
+            id="advanced-nav-panel"
+            role="region"
+            aria-label="Advanced and Developer tools"
+            className="mb-2 rounded-2xl bg-surface-1 border border-surface-border shadow-[0_14px_48px_-10px_rgba(0,0,0,0.85)] p-3 max-h-[60vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between px-2 pb-2 mb-2 border-b border-surface-border">
+              <span className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-300">
+                Advanced / Developer
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdvancedOpen(false);
+                  toggleButtonRef.current?.focus();
+                }}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 text-xs font-medium text-stone-300 hover:text-stone-50 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-1"
+              >
+                Close
+              </button>
+            </div>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {ADVANCED_NAV_ITEMS.map((item) => {
+                const basePath = item.path.split("?")[0];
+                const isActive = location.pathname === basePath;
+                return (
+                  <li key={item.path}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdvancedOpen(false);
+                        navigate(item.path);
+                      }}
+                      aria-current={isActive ? "page" : undefined}
+                      className={`w-full flex items-center justify-between gap-2 min-h-touch px-3 py-2 rounded-xl text-left text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ${
+                        isActive
+                          ? "bg-primary-500/20 text-primary-200 ring-1 ring-primary-400/40"
+                          : "text-stone-200 hover:text-stone-50 hover:bg-white/10"
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <span className="text-[11px] text-stone-400">{item.category}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
       </div>
     </nav>
   );

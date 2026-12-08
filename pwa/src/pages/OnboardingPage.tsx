@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/Button";
+import { useAnnounce } from "@/core/a11y/AriaLive";
+import { resolveOnboardingFastPath } from "@/core/a11y/rovingFocus";
 import { useSettingsStore } from "@/core/store/settingsStore";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { platform } from "@/core/utils/platform";
@@ -163,9 +165,11 @@ export default function OnboardingPage() {
   const [liveMessage, setLiveMessage] = useState(
     isRestart
       ? "Setup re-opened. You can change permissions and voice here."
-      : "Setup loaded. Start spoken setup is focused."
+      : "Setup loaded. Choose Start Immediately in Screen Reader Mode, Start spoken setup, or Skip setup."
   );
-  const firstActionRef = useRef<HTMLButtonElement | null>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const hasMountedRef = useRef(false);
+  const appAnnounce = useAnnounce();
   const completeOnboarding = useSettingsStore((s) => s.completeOnboarding);
   const setVoiceURI = useSettingsStore((s) => s.setVoiceURI);
   const voiceURI = useSettingsStore((s) => s.voiceURI);
@@ -214,7 +218,13 @@ export default function OnboardingPage() {
   }, []);
 
   useEffect(() => {
-    const id = window.setTimeout(() => firstActionRef.current?.focus(), 0);
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      if (!audioStarted) {
+        return;
+      }
+    }
+    const id = window.setTimeout(() => stepHeadingRef.current?.focus(), 0);
     return () => window.clearTimeout(id);
   }, [audioStarted, step]);
 
@@ -235,11 +245,26 @@ export default function OnboardingPage() {
     navigate(nextPath, { replace: true });
   }, [completeOnboarding, navigate, nextPath]);
 
+  const handleFastStartScreenReader = useCallback(() => {
+    speechEngine.stop();
+    setScreenReaderMode(true);
+    completeOnboarding();
+    appAnnounce("Screen Reader Mode enabled. Opening Accessible Reader.", "polite");
+    const dest = resolveOnboardingFastPath(params.get("next"));
+    navigate(dest, { replace: true });
+  }, [appAnnounce, completeOnboarding, navigate, params, setScreenReaderMode]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return;
 
       if (!audioStarted && event.key === "Enter") {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.closest("button, a, input, select, textarea, [role='switch'], [role='button']")
+        ) {
+          return;
+        }
         event.preventDefault();
         setAudioStarted(true);
         return;
@@ -373,7 +398,11 @@ export default function OnboardingPage() {
             <span className="w-1.5 h-1.5 rounded-full bg-primary-300 animate-pulse-soft" />
             Audio-first setup
           </p>
-          <h1 className="text-4xl font-bold tracking-tight mb-4">
+          <h1
+            ref={stepHeadingRef}
+            tabIndex={-1}
+            className="text-4xl font-bold tracking-tight mb-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:rounded-lg"
+          >
             <span className="text-stone-50">is</span>
             <span className="text-gradient-warm">Visible</span>
           </h1>
@@ -421,8 +450,20 @@ export default function OnboardingPage() {
 
         <div className="w-full space-y-3 animate-fade-up">
           <Button
-            ref={firstActionRef}
+            onClick={handleFastStartScreenReader}
+            size="lg"
+            className="w-full"
+            data-testid="onboarding-fast-sr-start"
+            aria-describedby="fast-sr-hint"
+          >
+            Start Immediately in Screen Reader Mode
+          </Button>
+          <p id="fast-sr-hint" className="sr-only">
+            Enables Screen Reader Mode, skips guided setup in one action, and opens Accessible Reader.
+          </p>
+          <Button
             onClick={handleNext}
+            variant="secondary"
             size="lg"
             className="w-full"
             aria-describedby="spoken-setup-hint"
@@ -454,7 +495,7 @@ export default function OnboardingPage() {
           </span>
           <button
             onClick={handleSkip}
-            className="text-xs uppercase tracking-[0.16em] font-semibold text-stone-400 hover:text-stone-200 transition-colors px-2 py-1 rounded"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-xs uppercase tracking-[0.16em] font-semibold text-stone-400 hover:text-stone-200 transition-colors px-3 py-2 rounded"
             aria-label="Skip setup"
           >
             Skip
@@ -486,7 +527,13 @@ export default function OnboardingPage() {
 
       <div className="text-center mb-10 animate-fade-up">
         <BrandMark />
-        <h1 className="text-3xl font-bold text-stone-50 mb-4 tracking-tight">{currentStep.title}</h1>
+        <h1
+          ref={stepHeadingRef}
+          tabIndex={-1}
+          className="text-3xl font-bold text-stone-50 mb-4 tracking-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:rounded-lg"
+        >
+          {currentStep.title}
+        </h1>
         <p className="text-lg text-stone-300/90 leading-relaxed">{currentStep.description}</p>
       </div>
 
@@ -526,13 +573,20 @@ export default function OnboardingPage() {
               />
             </span>
           </label>
+          <Button
+            onClick={handleFastStartScreenReader}
+            variant="secondary"
+            className="w-full mt-3"
+            data-testid="onboarding-welcome-fast-sr-start"
+          >
+            Start Immediately in Screen Reader Mode
+          </Button>
         </div>
       )}
 
       {isPermissionsStep && (
         <div className="w-full space-y-3 mb-8">
           <Button
-            ref={firstActionRef}
             onClick={requestCamera}
             variant={cameraGranted === true ? "primary" : "secondary"}
             className="w-full"
@@ -656,7 +710,6 @@ export default function OnboardingPage() {
       <div className="w-full space-y-3">
         {!isPermissionsStep && (
           <Button
-            ref={firstActionRef}
             onClick={handleNext}
             size="lg"
             className="w-full"

@@ -1,6 +1,7 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { speechEngine } from "@/core/audio/SpeechEngine";
+import { resolvePublicAssetUrl } from "../core/platform/assetUrl";
 import { Button } from "./Button";
 
 interface Props {
@@ -37,7 +38,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   handleGoHome = () => {
     this.setState({ hasError: false, error: null });
-    window.location.href = "/";
+    window.location.href = resolvePublicAssetUrl("");
   };
 
   render() {

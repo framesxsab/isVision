@@ -25,8 +25,9 @@ import {
   type AccessibleDocument,
 } from "./AccessibleDocument";
 import { FileImportError } from "./fileImporter";
+import { resolvePublicAssetUrl } from "../platform/assetUrl";
 
-export const PDF_WORKER_SRC = "/pdf/pdf.worker.min.mjs";
+export const PDF_WORKER_SRC = resolvePublicAssetUrl("pdf/pdf.worker.min.mjs");
 export const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB cap
 export const SCANNED_PDF_MIN_CHARS_PER_PAGE = 20;
 export const OCR_MAX_PAGES_PER_RUN = 10;

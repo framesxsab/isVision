@@ -6,10 +6,12 @@
  * zero external CDN or network requests.
  */
 
+import { resolvePublicAssetUrl } from "../platform/assetUrl";
+
 export const OCR_ASSET_PATHS = {
-  workerPath: "/ocr/worker.min.js",
-  corePath: "/ocr",
-  langPath: "/ocr",
+  workerPath: resolvePublicAssetUrl("ocr/worker.min.js"),
+  corePath: resolvePublicAssetUrl("ocr"),
+  langPath: resolvePublicAssetUrl("ocr"),
 } as const;
 
 export const OFFLINE_OCR_TIMEOUT_MS = 30_000;

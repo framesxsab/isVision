@@ -1,0 +1,85 @@
+name: Deploy Web PWA to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build subpath PWA (/isVision/)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Install dependencies
+        working-directory: pwa
+        run: npm ci
+
+      - name: Build PWA for /isVision/
+        working-directory: pwa
+        env:
+          VITE_BASE_PATH: /isVision/
+        run: npm run build
+
+      - name: Verify offline assets and SPA 404 fallback
+        working-directory: pwa
+        run: |
+          set -euo pipefail
+          for req in \
+            dist/index.html \
+            dist/404.html \
+            dist/manifest.webmanifest \
+            dist/tables/en-ueb-g2.ctb \
+            dist/ocr/worker.min.js \
+            dist/ocr/eng.traineddata.gz \
+            dist/pdf/pdf.worker.min.mjs
+          do
+            if [ ! -s "$req" ]; then
+              echo "Missing or empty required artifact: $req" >&2
+              exit 1
+            fi
+          done
+          if grep -Eq '(//isVision|/isVision//)' dist/index.html dist/404.html dist/manifest.webmanifest; then
+            echo "Detected double slash in generated subpath URLs" >&2
+            exit 1
+          fi
+          if ! grep -q '/isVision/' dist/index.html; then
+            echo "Expected /isVision/ prefix in dist/index.html" >&2
+            exit 1
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pwa/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

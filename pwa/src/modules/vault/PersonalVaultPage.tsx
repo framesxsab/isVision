@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { PageShell, sectionCard } from "@/components/PageShell";
 import { Button } from "@/components/Button";
 import { useAnnounce } from "@/core/a11y/AriaLive";
+import { getNextRovingIndex } from "@/core/a11y/rovingFocus";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { useSettingsStore } from "@/core/store/settingsStore";
 import { KIOSK_WIPE_EVENT } from "@/core/privacy/kioskSession";
@@ -154,16 +155,7 @@ export default function PersonalVaultPage() {
   }
 
   function handleTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, index: number) {
-    let nextIndex: number | null = null;
-    if (e.key === "ArrowRight") {
-      nextIndex = (index + 1) % TABS.length;
-    } else if (e.key === "ArrowLeft") {
-      nextIndex = (index - 1 + TABS.length) % TABS.length;
-    } else if (e.key === "Home") {
-      nextIndex = 0;
-    } else if (e.key === "End") {
-      nextIndex = TABS.length - 1;
-    }
+    const nextIndex = getNextRovingIndex(e.key, index, TABS.length);
     if (nextIndex === null) return;
     const targetTab = TABS[nextIndex];
     if (!targetTab) return;
@@ -453,7 +445,7 @@ export default function PersonalVaultPage() {
                   announce(`${tab.label} tab selected.`, "polite");
                 }}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`min-h-touch px-4 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
+                className={`min-h-touch px-4 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ${
                   selected
                     ? "bg-primary-800 hover:bg-primary-700 border-primary-400 text-white"
                     : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
@@ -582,7 +574,7 @@ export default function PersonalVaultPage() {
                 <button
                   type="submit"
                   data-testid="vault-save-item-btn"
-                  className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                  className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
                 >
                   Save Known Item
                 </button>
@@ -841,7 +833,7 @@ export default function PersonalVaultPage() {
                 <button
                   type="submit"
                   data-testid="vault-save-contact-btn"
-                  className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                  className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
                 >
                   Save Reconnect Contact
                 </button>
@@ -1015,7 +1007,7 @@ export default function PersonalVaultPage() {
                 <button
                   type="submit"
                   data-testid="vault-save-routine-btn"
-                  className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                  className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
                 >
                   Add Routine
                 </button>
@@ -1122,7 +1114,7 @@ export default function PersonalVaultPage() {
               disabled={backupBusy}
               onClick={() => void handleExportBackup()}
               data-testid="vault-export-btn"
-              className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
+              className="min-h-touch px-4 py-2 rounded-xl text-sm font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
             >
               Export Encrypted Backup (.isv-vault.json)
             </button>

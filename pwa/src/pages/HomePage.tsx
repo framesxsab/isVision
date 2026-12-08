@@ -181,7 +181,10 @@ export default function HomePage() {
             </div>
 
             {/* display headline — this is the thing that should stop the eye */}
-            <h1 className="font-black leading-[0.9] tracking-tight">
+            <h1
+              tabIndex={-1}
+              className="font-black leading-[0.9] tracking-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:rounded"
+            >
               <span
                 className="block text-[3.5rem] sm:text-[5rem] lg:text-[7.5rem] xl:text-[9rem] text-stone-50"
                 style={{ letterSpacing: "-0.035em" }}

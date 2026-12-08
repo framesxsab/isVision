@@ -1,6 +1,5 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { Navigate, Routes, Route, useLocation } from "react-router-dom";
-import type { ReactNode } from "react";
 import { SkipLinks } from "@/core/a11y/SkipLinks";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
@@ -56,11 +55,26 @@ function RequireOnboarding({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function RouteFocusSync({
+  lastPathRef,
+}: {
+  lastPathRef: MutableRefObject<string | null>;
+}) {
+  useRouteAnnounce(lastPathRef);
+  return null;
+}
+
 export default function App() {
   const highContrast = useSettingsStore((s) => s.highContrast);
+  const kioskMode = useSettingsStore((s) => s.kioskMode);
+  const lastRoutePathRef = useRef<string | null>(null);
 
-  // Announce route changes to screen readers
-  useRouteAnnounce();
+  useEffect(() => {
+    document.documentElement.classList.toggle("kiosk-active", kioskMode);
+    return () => {
+      document.documentElement.classList.remove("kiosk-active");
+    };
+  }, [kioskMode]);
 
   // F6 global hotkey to activate voice commands from any page
   useGlobalVoiceHotkey();
@@ -83,9 +97,14 @@ export default function App() {
       <UpdateBanner />
       <OfflineBanner />
       <KioskSessionBar />
-      <main id="main-content" className="pb-nav">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="pb-nav focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-inset"
+      >
         <ErrorBoundary moduleName="app">
           <Suspense fallback={<PageLoader />}>
+            <RouteFocusSync lastPathRef={lastRoutePathRef} />
             <Routes>
               <Route path="/" element={<RequireOnboarding><HomePage /></RequireOnboarding>} />
               <Route path="/settings" element={<RequireOnboarding><SettingsPage /></RequireOnboarding>} />
