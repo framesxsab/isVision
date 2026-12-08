@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { FileImportError, parseFileBuffer } from "./fileImporter";
 import { extractZipEntries, ZipReadError } from "./zipReader";
+import { pluginRegistry } from "../../sdk/pluginRegistry";
+import { ISVISION_SDK_VERSION, type DocumentParserPlugin } from "../../sdk/types";
 
 function toArrayBuffer(text: string): ArrayBuffer {
   const bytes = new TextEncoder().encode(text);
@@ -378,5 +380,70 @@ describe("fileImporter", () => {
       "C:\\Windows\\system.ini": "bad",
     });
     await expect(extractZipEntries(new Uint8Array(driveZip))).rejects.toThrow(ZipReadError);
+  });
+
+  it("invokes SDK clinicDischargeSummaryPlugin for synthetic discharge summaries and attaches provenance", async () => {
+    const dischargeTxt = [
+      "DISCHARGE SUMMARY",
+      "Case ID: SYN-2026-99",
+      "WARNING SIGNS:",
+      "- Shortness of breath or chest pain",
+      "MEDICATIONS AT DISCHARGE:",
+      "- Lisinopril 10mg once daily",
+      "FOLLOW-UP APPOINTMENTS:",
+      "- Cardiology Clinic on 2026-12-20",
+    ].join("\n");
+
+    const doc = await parseFileBuffer("discharge-summary.txt", toArrayBuffer(dischargeTxt));
+    expect(doc.metadata.parserPluginId).toBe("example.clinic-discharge-summary");
+    expect(doc.metadata.parserPluginName).toContain("Clinic Discharge Summary Parser");
+    expect(doc.blocks.some((b) => b.type === "warning")).toBe(true);
+    expect(doc.blocks.some((b) => b.type === "list")).toBe(true);
+  });
+
+  it("falls back cleanly to built-in parsing when a custom DocumentParserPlugin throws", async () => {
+    const crashingPlugin: DocumentParserPlugin = {
+      id: "test.crashing-txt-parser",
+      name: "Crashing Test Parser",
+      version: "1.0.0",
+      sdkVersion: ISVISION_SDK_VERSION,
+      kind: "document_parser",
+      description: "Throws inside parse for fault-isolation testing",
+      supportedExtensions: [".txt"],
+      canParse: (input) => input.text.includes("CRASH_TRIGGER"),
+      parse: () => {
+        throw new Error("Intentional parser failure");
+      },
+    };
+    pluginRegistry.registerDocumentParser(crashingPlugin);
+
+    try {
+      const doc = await parseFileBuffer(
+        "fallback-notes.txt",
+        toArrayBuffer("CRASH_TRIGGER\n\nNormal fallback paragraph content.")
+      );
+      expect(doc.metadata.parserPluginId).toBeUndefined();
+      expect(doc.blocks.some((b) => b.text.includes("Normal fallback paragraph content."))).toBe(
+        true
+      );
+    } finally {
+      pluginRegistry.unregister("test.crashing-txt-parser");
+    }
+  });
+
+  it("parses ordinary Markdown files without being hijacked by generic high-stakes fallback", async () => {
+    const doc = await parseFileBuffer(
+      "plain-notes.txt",
+      toArrayBuffer("Just a simple shopping list.\n\nMilk and bread.")
+    );
+    expect(doc.metadata.parserPluginId).toBeUndefined();
+    expect(doc.blocks.length).toBeGreaterThanOrEqual(2);
+
+    const mdDoc = await parseFileBuffer(
+      "ordinary.md",
+      toArrayBuffer("# Title\n\nTake 1 tablet by mouth once daily\n\nRx# RX12345")
+    );
+    expect(mdDoc.metadata.parserPluginId).toBeUndefined();
+    expect(mdDoc.blocks[0]?.type).toBe("heading");
   });
 });

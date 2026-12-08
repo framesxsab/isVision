@@ -35,6 +35,16 @@ import {
   endKioskSessionAndWipe,
   KIOSK_WIPE_CONFIRMATION,
 } from "@/core/privacy/kioskSession";
+import {
+  getLocalVisionCatalogSnapshot,
+  probeLocalVisionCapabilities,
+  type LocalVisionCapabilityReport,
+} from "@/core/ai/localModelManager";
+import {
+  ISVISION_SDK_VERSION,
+  pluginRegistry,
+  type SpatialCueProfile,
+} from "@/sdk";
 
 // Inline icon helpers — kept here to avoid bloating the shared Icons module
 // for one-off section adornments.
@@ -214,9 +224,73 @@ export default function SettingsPage() {
   const [precacheMessage, setPrecacheMessage] = useState("");
   const [clearMessage, setClearMessage] = useState("");
   const [kioskWipeMessage, setKioskWipeMessage] = useState("");
+  const [localVisionCaps, setLocalVisionCaps] = useState<LocalVisionCapabilityReport | null>(null);
+  const [localVlmEndpointDraft, setLocalVlmEndpointDraft] = useState(
+    () => settings.localVlmEndpoint
+  );
+  const [localVlmModelDraft, setLocalVlmModelDraft] = useState(
+    () => settings.localVlmModel
+  );
+  const [localVlmError, setLocalVlmError] = useState<string | null>(null);
+  const [localVlmStatus, setLocalVlmStatus] = useState<string | null>(null);
   const tactileStoreState = useTactileStore;
   const persistImportedText = useTactileStore((s) => s.persistImportedText);
   const setPersistImportedText = useTactileStore((s) => s.setPersistImportedText);
+
+  useEffect(() => {
+    pluginRegistry.setActiveSpatialCueProfile(settings.spatialCueProfileId);
+  }, [settings.spatialCueProfileId]);
+
+  useEffect(() => {
+    setLocalVlmEndpointDraft(settings.localVlmEndpoint);
+    setLocalVlmModelDraft(settings.localVlmModel);
+  }, [settings.localVlmEndpoint, settings.localVlmModel]);
+
+  const activeSpatialProfile = useMemo(
+    () =>
+      (pluginRegistry.listPlugins("spatial_cue") as SpatialCueProfile[]).find(
+        (p) => p.id === settings.spatialCueProfileId
+      ) ?? pluginRegistry.getActiveSpatialCueProfile(),
+    [settings.spatialCueProfileId]
+  );
+
+  const handleSaveLocalVlmConfig = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setLocalVlmError(null);
+      setLocalVlmStatus(null);
+      try {
+        const { validateLoopbackEndpoint } = await import("@/core/ai/localVlmPlugin");
+        const check = validateLoopbackEndpoint(localVlmEndpointDraft);
+        if (!check.ok) {
+          setLocalVlmError(check.error);
+          announce(check.error, "assertive");
+          return;
+        }
+        settings.setLocalVlmEndpoint(check.normalizedUrl);
+        settings.setLocalVlmModel(localVlmModelDraft);
+        const msg = `Saved loopback Local VLM endpoint (${check.normalizedUrl}).`;
+        setLocalVlmStatus(msg);
+        announce(msg, "polite");
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not validate Local VLM URL.";
+        setLocalVlmError(msg);
+        announce(msg, "assertive");
+      }
+    },
+    [announce, localVlmEndpointDraft, localVlmModelDraft, settings]
+  );
+
+  useEffect(() => {
+    let active = true;
+    void probeLocalVisionCapabilities({ kioskMode: settings.kioskMode }).then((caps) => {
+      if (active) setLocalVisionCaps(caps);
+    });
+    return () => {
+      active = false;
+    };
+  }, [settings.kioskMode]);
 
   useEffect(() => {
     speechEngine.init();
@@ -304,6 +378,8 @@ export default function SettingsPage() {
     settings.setFontSize(20);
     settings.setHapticEnabled(true);
     settings.setSpatialAudioEnabled(true);
+    settings.setSpatialCueProfileId("builtin.spatial-default");
+    settings.setLocalVlmEnabled(false);
     settings.setVisionRetainHistory(true);
     settings.setVoiceConfirmAloud(true);
     settings.resetSetupStatus();
@@ -544,6 +620,233 @@ export default function SettingsPage() {
         precacheBusy={precacheBusy}
         precacheMessage={precacheMessage}
       />
+
+      <Panel
+        id="sdk-local-models"
+        title="Local Vision Models & Open-Source Plugins"
+        description={`WebGPU / WASM capability seam and SDK v${ISVISION_SDK_VERSION} extension registry. Opt-in only — zero model weights are auto-downloaded.`}
+        icon={<span className="text-sky-300"><DeviceIcon /></span>}
+        accent="bg-sky-500/10 border-sky-400/30"
+      >
+        <div data-testid="settings-sdk-models-panel" className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl bg-surface-2 border border-surface-border p-3">
+              <span className="text-stone-400 block">On-Device Hardware Probe</span>
+              <span className="text-stone-100 font-mono mt-1 block">
+                {localVisionCaps?.webGpuAdapterAvailable
+                  ? `WebGPU Ready (${localVisionCaps.adapterSummary ?? "Adapter"})`
+                  : "WebGPU Unavailable"}
+                {" · "}
+                {localVisionCaps?.wasmSimdSupported ? "WASM SIMD Ready" : "WASM Baseline"}
+              </span>
+            </div>
+            <div className="rounded-xl bg-surface-2 border border-surface-border p-3">
+              <span className="text-stone-400 block">Registered SDK Plugins</span>
+              <span className="text-stone-100 font-mono mt-1 block">
+                {pluginRegistry.listPlugins().length} active (SDK v{ISVISION_SDK_VERSION})
+              </span>
+            </div>
+          </div>
+
+          {settings.kioskMode && (
+            <div
+              data-testid="local-models-kiosk-guard"
+              className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-3 text-xs text-amber-100"
+            >
+              <strong className="text-amber-50 block">Kiosk Privacy Guard Active:</strong>
+              Persistent local model weight caching is disabled while Clinic Kiosk Mode is enabled.
+            </div>
+          )}
+
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-300 mb-2">
+              Opt-In Local Vision Model Catalog
+            </h3>
+            <ul className="space-y-2">
+              {getLocalVisionCatalogSnapshot({ capabilities: localVisionCaps }).map((model) => (
+                <li
+                  key={model.id}
+                  className="rounded-xl bg-surface-2/80 border border-surface-border p-3 text-xs flex flex-wrap items-start justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-stone-100">{model.name}</p>
+                    <p className="text-stone-300 mt-0.5">{model.intendedUse}</p>
+                    <p className="text-stone-400 font-mono mt-1">
+                      ~{model.approximateSizeMb} MB · {model.requiresWebGpu ? "WebGPU Recommended" : "WASM / WebGPU"} · {model.license}
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-surface-3 border border-surface-border text-stone-200 font-mono">
+                    {model.statusLabel}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div>
+            <label
+              htmlFor="spatial-cue-profile-select"
+              className="block text-xs font-medium text-stone-200 mb-1"
+            >
+              Active Spatial Cue Profile (SDK Extension Slot)
+            </label>
+            <select
+              id="spatial-cue-profile-select"
+              data-testid="spatial-cue-profile-select"
+              value={settings.spatialCueProfileId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                settings.setSpatialCueProfileId(nextId);
+                const selected = pluginRegistry.setActiveSpatialCueProfile(nextId);
+                if (selected) {
+                  announce(`Spatial cue profile set to ${selected.name}.`, "polite");
+                }
+              }}
+              className="w-full min-h-touch rounded-lg bg-surface-2 border border-surface-border px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-400"
+            >
+              {(pluginRegistry.listPlugins("spatial_cue") as SpatialCueProfile[]).map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.name}
+                </option>
+              ))}
+            </select>
+            {activeSpatialProfile && (
+              <p
+                data-testid="spatial-cue-profile-details"
+                className="mt-1.5 text-xs text-stone-300 leading-relaxed"
+              >
+                {activeSpatialProfile.description}{" "}
+                <span className="font-mono text-stone-400">
+                  ({activeSpatialProfile.pitchRangeHz[0]}–{activeSpatialProfile.pitchRangeHz[1]} Hz · stereo {Math.round(activeSpatialProfile.stereoSpread * 100)}% · boundary earcons {activeSpatialProfile.boundaryEarconEnabled ? "on" : "off"})
+                </span>
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-xl bg-surface-2/80 border border-surface-border p-3.5 space-y-3">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-200">
+                Loopback-Only Local VLM Bridge
+              </h3>
+              <p className="text-xs text-stone-300 mt-0.5 leading-relaxed">
+                Optional connection to a local inference server on this machine (strictly{" "}
+                <span className="font-mono text-primary-300">http://127.0.0.1:*</span> or{" "}
+                <span className="font-mono text-primary-300">http://localhost:*</span>, such as Ollama or llama.cpp). External hosts are blocked.
+              </p>
+            </div>
+
+            <ToggleRow
+              checked={settings.localVlmEnabled && !settings.kioskMode}
+              onChange={(next) => {
+                settings.setLocalVlmEnabled(next);
+                announce(
+                  next
+                    ? "Local VLM Bridge enabled for AI Vision."
+                    : "Local VLM Bridge disabled.",
+                  "polite"
+                );
+              }}
+              label="Use Loopback Local VLM for AI Vision & Q&A"
+              hint={
+                settings.kioskMode
+                  ? "Disabled while Clinic Kiosk Mode is active."
+                  : "Automatically falls back to Private Offline OCR if the local server is unreachable."
+              }
+              disabled={settings.kioskMode}
+              testId="local-vlm-toggle"
+            />
+
+            <form onSubmit={(e) => void handleSaveLocalVlmConfig(e)} className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="local-vlm-endpoint"
+                    className="block text-xs font-medium text-stone-200 mb-1"
+                  >
+                    Loopback Endpoint URL
+                  </label>
+                  <input
+                    id="local-vlm-endpoint"
+                    type="url"
+                    value={localVlmEndpointDraft}
+                    onChange={(e) => setLocalVlmEndpointDraft(e.target.value)}
+                    placeholder="http://127.0.0.1:11434/api/generate"
+                    data-testid="local-vlm-endpoint-input"
+                    className="w-full min-h-touch rounded-lg bg-surface-1 border border-surface-border px-3 py-2 text-xs text-stone-100 font-mono focus:outline-none focus:ring-2 focus:ring-primary-400"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="local-vlm-model"
+                    className="block text-xs font-medium text-stone-200 mb-1"
+                  >
+                    Local Model Name
+                  </label>
+                  <input
+                    id="local-vlm-model"
+                    type="text"
+                    value={localVlmModelDraft}
+                    onChange={(e) => setLocalVlmModelDraft(e.target.value)}
+                    placeholder="qwen2.5vl"
+                    data-testid="local-vlm-model-input"
+                    className="w-full min-h-touch rounded-lg bg-surface-1 border border-surface-border px-3 py-2 text-xs text-stone-100 font-mono focus:outline-none focus:ring-2 focus:ring-primary-400"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  data-testid="local-vlm-save-btn"
+                >
+                  Save Local VLM Settings
+                </Button>
+              </div>
+
+              {localVlmError && (
+                <p
+                  role="alert"
+                  data-testid="local-vlm-error"
+                  className="text-xs text-rose-200 px-3 py-2 rounded-lg bg-rose-950/60 border border-rose-500/40"
+                >
+                  {localVlmError}
+                </p>
+              )}
+
+              {localVlmStatus && !localVlmError && (
+                <p
+                  role="status"
+                  aria-live="off"
+                  data-testid="local-vlm-status"
+                  className="text-xs text-emerald-300 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/20"
+                >
+                  {localVlmStatus}
+                </p>
+              )}
+            </form>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-300 mb-2">
+              Registered SDK Plugins ({pluginRegistry.listPlugins().length})
+            </h3>
+            <ul className="space-y-1.5 text-xs">
+              {pluginRegistry.listPlugins().map((plugin) => (
+                <li
+                  key={plugin.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2 border border-surface-border px-3 py-2"
+                >
+                  <span className="text-stone-100 font-medium">{plugin.name}</span>
+                  <span className="font-mono text-stone-300">
+                    {plugin.kind} · v{plugin.version}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </Panel>
 
       <Panel
         id="personal-vault"

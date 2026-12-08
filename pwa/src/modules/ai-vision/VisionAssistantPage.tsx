@@ -45,6 +45,16 @@ import {
   VAULT_UPDATED_EVENT,
 } from "@/core/vault/personalVaultStore";
 
+import { KIOSK_WIPE_EVENT } from "@/core/privacy/kioskSession";
+import type { VisionQaTurn } from "@/core/ai/visionFollowUpQa";
+
+const QUICK_FOLLOWUP_QUESTIONS = [
+  "What is the expiry date?",
+  "What is the dosage?",
+  "What is the total amount?",
+  "Any warnings?",
+] as const;
+
 // Recognize camera-permission errors by their user-facing text.
 // useVisionAssistant emits explainCameraError() strings; keep this in sync.
 function isPermissionDenied(message: string | null): boolean {
@@ -62,6 +72,10 @@ export default function VisionAssistantPage() {
   const setSetupStatus = useSettingsStore((s) => s.setSetupStatus);
   const offlineOcrOnly = useSettingsStore((s) => s.offlineOcrOnly);
   const setOfflineOcrOnly = useSettingsStore((s) => s.setOfflineOcrOnly);
+  const kioskMode = useSettingsStore((s) => s.kioskMode);
+  const localVlmEnabled = useSettingsStore((s) => s.localVlmEnabled);
+  const localVlmEndpoint = useSettingsStore((s) => s.localVlmEndpoint);
+  const localVlmModel = useSettingsStore((s) => s.localVlmModel);
 
   const {
     state,
@@ -73,8 +87,10 @@ export default function VisionAssistantPage() {
     document: visionDoc,
     triage,
     resultProviderLabel,
+    providerFallbackNotice,
     ocrLayout,
     ocrConfidence,
+    getLastCapturedImage,
     tactileRecommendation,
     framingStatus,
     autoCaptureEnabled,
@@ -101,6 +117,9 @@ export default function VisionAssistantPage() {
     useState<VaultItemCategory>("personal");
   const [vaultCodesInput, setVaultCodesInput] = useState("");
   const [vaultSaveFeedback, setVaultSaveFeedback] = useState<string | null>(null);
+  const [qaQuestion, setQaQuestion] = useState("");
+  const [qaTurns, setQaTurns] = useState<VisionQaTurn[]>([]);
+  const [qaBusy, setQaBusy] = useState(false);
   const lastAnnouncedMatchIdRef = useRef<string | null>(null);
 
   const highStakesExtraction = useMemo(
@@ -116,7 +135,77 @@ export default function VisionAssistantPage() {
     setClinicalSummaryOpen(highStakesExtraction.kind !== "none");
     setSaveVaultOpen(false);
     setVaultSaveFeedback(null);
+    setQaTurns([]);
+    setQaQuestion("");
+    setQaBusy(false);
+    void import("@/core/ai/visionFollowUpQa").then((mod) => mod.clearVisionQaHistory());
   }, [description, highStakesExtraction.kind]);
+
+  useEffect(() => {
+    function handleKioskWipe() {
+      setQaTurns([]);
+      setQaQuestion("");
+      setQaBusy(false);
+    }
+    window.addEventListener(KIOSK_WIPE_EVENT, handleKioskWipe);
+    return () => window.removeEventListener(KIOSK_WIPE_EVENT, handleKioskWipe);
+  }, []);
+
+  const handleClearVisionAndQa = useCallback(() => {
+    setQaTurns([]);
+    setQaQuestion("");
+    setQaBusy(false);
+    void import("@/core/ai/visionFollowUpQa").then((mod) => mod.clearVisionQaHistory());
+    clearHistory();
+  }, [clearHistory]);
+
+  const handleAskFollowUp = useCallback(
+    async (rawQuestion: string) => {
+      const clean = rawQuestion.trim();
+      if (!clean || !description.trim() || qaBusy) return;
+      setQaBusy(true);
+      try {
+        const { askVisionFollowUpQuestion } = await import(
+          "@/core/ai/visionFollowUpQa"
+        );
+        const turn = await askVisionFollowUpQuestion({
+          question: clean,
+          capturedText: description,
+          imageBase64: getLastCapturedImage(),
+          ocrConfidence,
+          localVlmConfig: {
+            enabled: Boolean(localVlmEnabled && !kioskMode),
+            endpoint: localVlmEndpoint,
+            model: localVlmModel,
+          },
+        });
+        setQaTurns((prev) => [...prev, turn]);
+        setQaQuestion("");
+        const speechMsg = turn.fallbackNotice
+          ? `${turn.fallbackNotice} ${turn.answer}`
+          : turn.answer;
+        announce(speechMsg, "polite");
+        speechEngine.interrupt(speechMsg);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not answer follow-up question.";
+        announce(msg, "assertive");
+      } finally {
+        setQaBusy(false);
+      }
+    },
+    [
+      announce,
+      description,
+      getLastCapturedImage,
+      kioskMode,
+      localVlmEnabled,
+      localVlmEndpoint,
+      localVlmModel,
+      ocrConfidence,
+      qaBusy,
+    ]
+  );
 
   const evaluateVaultMatch = useCallback(async () => {
     if (!description.trim()) {
@@ -610,9 +699,9 @@ export default function VisionAssistantPage() {
       {description && (
         <div
           className={`bg-surface-1 border-t border-surface-border px-4 py-4 overflow-y-auto ${
-            exploreLayoutOpen || clinicalSummaryOpen || saveVaultOpen
-              ? "max-h-[38rem]"
-              : "max-h-72"
+            exploreLayoutOpen || clinicalSummaryOpen || saveVaultOpen || qaTurns.length > 0
+              ? "max-h-[44rem]"
+              : "max-h-96"
           }`}
         >
           <div className="max-w-lg mx-auto">
@@ -693,13 +782,24 @@ export default function VisionAssistantPage() {
             )}
 
             {resultProviderLabel && (
-              <div className="mb-2 flex items-center gap-2">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span
                   data-testid="vision-provider-badge"
                   className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface-2 text-stone-200 border border-surface-border"
                 >
                   Source: {resultProviderLabel}
                 </span>
+              </div>
+            )}
+
+            {providerFallbackNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="vision-provider-fallback-notice"
+                className="mb-2.5 px-3 py-2 rounded-lg border border-amber-400/40 bg-amber-950/35 text-xs text-amber-100"
+              >
+                {providerFallbackNotice}
               </div>
             )}
 
@@ -775,7 +875,7 @@ export default function VisionAssistantPage() {
                 Personal Vault
               </button>
               <button
-                onClick={clearHistory}
+                onClick={handleClearVisionAndQa}
                 className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/30 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ml-auto transition-colors"
                 aria-label="Clear vision history"
               >
@@ -911,6 +1011,107 @@ export default function VisionAssistantPage() {
               isOpen={clinicalSummaryOpen}
               onToggle={() => setClinicalSummaryOpen((open) => !open)}
             />
+
+            {/* Follow-Up Visual Q&A (Local VLM when reachable, deterministic Offline OCR Q&A fallback) */}
+            <section
+              aria-labelledby="vision-followup-qa-heading"
+              data-testid="vision-followup-qa"
+              className="mt-4 pt-3 border-t border-surface-border space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3
+                  id="vision-followup-qa-heading"
+                  className="text-xs font-semibold uppercase tracking-wider text-stone-200"
+                >
+                  Ask a Follow-Up Question
+                </h3>
+                <span className="text-[11px] font-mono text-stone-400">
+                  {localVlmEnabled && !kioskMode
+                    ? "Local VLM + Offline Fallback"
+                    : "100% Offline OCR Q&A"}
+                </span>
+              </div>
+
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="group"
+                aria-label="Quick follow-up questions"
+              >
+                {QUICK_FOLLOWUP_QUESTIONS.map((q, idx) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={qaBusy}
+                    onClick={() => void handleAskFollowUp(q)}
+                    data-testid={`vision-qa-chip-${idx}`}
+                    className="min-h-touch px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAskFollowUp(qaQuestion);
+                }}
+                className="flex gap-2"
+              >
+                <label htmlFor="vision-qa-input" className="sr-only">
+                  Ask a follow-up question about this capture
+                </label>
+                <input
+                  id="vision-qa-input"
+                  type="text"
+                  value={qaQuestion}
+                  onChange={(e) => setQaQuestion(e.target.value)}
+                  placeholder="Ask about expiry, dosage, total, or warnings..."
+                  data-testid="vision-qa-input"
+                  className="flex-1 min-h-touch rounded-lg bg-surface-2 border border-surface-border px-3 py-2 text-xs sm:text-sm text-stone-100 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-400"
+                />
+                <button
+                  type="submit"
+                  disabled={qaBusy || !qaQuestion.trim()}
+                  data-testid="vision-qa-submit"
+                  className="min-h-touch px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-primary-800 hover:bg-primary-700 disabled:opacity-50 text-white border border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                >
+                  {qaBusy ? "Checking..." : "Ask"}
+                </button>
+              </form>
+
+              {qaTurns.length > 0 && (
+                <ul
+                  data-testid="vision-qa-history"
+                  className="space-y-2 pt-1"
+                  aria-label="Follow-up answers"
+                >
+                  {qaTurns.map((turn) => (
+                    <li
+                      key={turn.id}
+                      className="rounded-xl bg-surface-2 border border-surface-border p-3 text-xs space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-primary-200">
+                          Q: {turn.question}
+                        </span>
+                        <span className="font-mono text-[11px] text-stone-300">
+                          {turn.sourceLabel}
+                        </span>
+                      </div>
+                      {turn.fallbackNotice && (
+                        <p className="text-[11px] text-amber-200">
+                          {turn.fallbackNotice}
+                        </p>
+                      )}
+                      <p className="text-sm text-stone-100 leading-relaxed">
+                        {turn.answer}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
         </div>
       )}

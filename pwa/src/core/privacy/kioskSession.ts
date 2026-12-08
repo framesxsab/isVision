@@ -32,6 +32,7 @@ export async function endKioskSessionAndWipe(): Promise<void> {
     offlineOcrMod,
     osInspectorMod,
     personalVaultMod,
+    visionQaMod,
   ] = await Promise.all([
     import("../../modules/reader/readerLibrary"),
     import("../document/ocrLayoutSession"),
@@ -40,6 +41,7 @@ export async function endKioskSessionAndWipe(): Promise<void> {
     import("../ai/offlineOcrProvider"),
     import("../platform/osInspector"),
     import("../vault/personalVaultStore"),
+    import("../ai/visionFollowUpQa"),
   ]);
 
   await readerLibMod.clearLibrary();
@@ -58,6 +60,7 @@ export async function endKioskSessionAndWipe(): Promise<void> {
   await offlineOcrMod.terminateOfflineOcrWorker();
   await osInspectorMod.stopOsInspectorAndWipe();
   await personalVaultMod.clearVolatileVaultState();
+  visionQaMod.clearVisionQaHistory();
 
   if (typeof sessionStorage !== "undefined") {
     try {

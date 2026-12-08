@@ -23,6 +23,7 @@ import {
   type AccessibleBlock,
   type AccessibleDocument,
 } from "./AccessibleDocument";
+import type { DocumentParserInput, DocumentParserPlugin } from "../../sdk/types";
 import { extractZipEntries, ZipReadError } from "./zipReader";
 
 export const CODE_FILE_EXTENSIONS: Record<string, string> = {
@@ -697,6 +698,101 @@ export async function parseEpubToDocument(
 }
 
 /**
+ * Check registered SDK DocumentParserPlugins via dynamic import so main entry
+ * stays lean. Custom/specialized plugins run before the generic high-stakes
+ * fallback, and any plugin error falls back cleanly to built-in parsing.
+ */
+async function tryRunDocumentParserPlugins(
+  text: string,
+  fileName: string,
+  ext: string,
+  title: string
+): Promise<AccessibleDocument | null> {
+  if (ext !== "txt" && ext !== "md" && ext !== "markdown") {
+    return null;
+  }
+
+  try {
+    const { pluginRegistry } = await import("../../sdk/pluginRegistry");
+    const parsers = pluginRegistry.listPlugins("document_parser") as DocumentParserPlugin[];
+    if (parsers.length === 0) return null;
+
+    const normalizedExt = ext === "markdown" ? "md" : ext;
+    const dotExt = `.${normalizedExt}`;
+    const matching = parsers.filter((plugin) => {
+      const exts = plugin.supportedExtensions;
+      if (!exts || exts.length === 0) return true;
+      return exts.some((e) => {
+        const lower = e.toLowerCase();
+        return lower === "*" || lower === dotExt || (ext === "markdown" && lower === ".markdown");
+      });
+    });
+
+    const customPlugins = matching.filter(
+      (p) => !p.builtin && p.id !== "builtin.high-stakes-clinical-parser"
+    );
+    const specializedBuiltins = matching.filter(
+      (p) => p.builtin && p.id !== "builtin.high-stakes-clinical-parser"
+    );
+    const genericClinical =
+      ext === "txt"
+        ? matching.filter((p) => p.id === "builtin.high-stakes-clinical-parser")
+        : [];
+
+    const orderedCandidates = [
+      ...customPlugins,
+      ...specializedBuiltins,
+      ...genericClinical,
+    ];
+
+    const input: DocumentParserInput = {
+      text,
+      fileName,
+      extension: `.${ext}`,
+      title,
+    };
+
+    for (const plugin of orderedCandidates) {
+      let canParse = false;
+      try {
+        canParse = Boolean(plugin.canParse(input));
+      } catch {
+        continue;
+      }
+      if (!canParse) continue;
+
+      const result = await pluginRegistry.runDocumentParser(plugin.id, input);
+      if (!result.ok || !result.data || !Array.isArray(result.data.blocks) || result.data.blocks.length === 0) {
+        continue;
+      }
+
+      // Only accept the generic clinical parser when it actually extracted high-stakes highlights
+      if (
+        plugin.id === "builtin.high-stakes-clinical-parser" &&
+        !result.data.blocks.some((b) => b.metadata?.highStakesHighlights === true)
+      ) {
+        continue;
+      }
+
+      return {
+        ...result.data,
+        metadata: {
+          ...result.data.metadata,
+          title: result.data.metadata.title || title,
+          sourceType: "file",
+          parserPluginId: plugin.id,
+          parserPluginName: plugin.name,
+        },
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Parse a local file buffer into an AccessibleDocument based on its filename extension.
  */
 export async function parseFileBuffer(
@@ -737,6 +833,13 @@ export async function parseFileBuffer(
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   if (!text.trim()) {
     throw new FileImportError(`"${fileName}" contains no readable text.`);
+  }
+
+  if (ext === "txt" || ext === "md" || ext === "markdown") {
+    const pluginDoc = await tryRunDocumentParserPlugins(text, fileName, ext, title);
+    if (pluginDoc) {
+      return pluginDoc;
+    }
   }
 
   if (ext === "md" || ext === "markdown") {

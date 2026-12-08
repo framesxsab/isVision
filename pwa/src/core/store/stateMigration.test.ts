@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { earcons } from "../audio/Earcons";
+import { spatialAudio } from "../audio/SpatialAudio";
+import { hapticEngine } from "../haptics/HapticEngine";
+import { DEFAULT_LOCAL_VLM_ENDPOINT, migrateSettingsState } from "./settingsStore";
 import { runMigrations, type MigrationStep } from "./stateMigration";
 
 // Minimal step set that mirrors the real settings store evolution
@@ -144,5 +148,58 @@ describe("runMigrations", () => {
     const roundTrip = runMigrations(v7State, 7, 7, EXAMPLE_STEPS);
     expect(roundTrip.stepsApplied).toBe(0);
     expect(roundTrip.state).toEqual(v7State);
+  });
+});
+
+describe("settingsStore v10 → v11 migration & live SpatialCueProfile execution", () => {
+  it("migrates v10 settings cleanly to v11 with spatialCueProfileId and localVlm defaults", () => {
+    const v10State = {
+      speechRate: 1.4,
+      fontSize: 24,
+      kioskMode: false,
+      offlineOcrOnly: true,
+    };
+
+    const migrated = migrateSettingsState(v10State, 10);
+    expect(migrated.speechRate).toBe(1.4);
+    expect(migrated.fontSize).toBe(24);
+    expect(migrated.offlineOcrOnly).toBe(true);
+    expect(migrated.spatialCueProfileId).toBe("builtin.spatial-default");
+    expect(migrated.localVlmEnabled).toBe(false);
+    expect(migrated.localVlmEndpoint).toBe(DEFAULT_LOCAL_VLM_ENDPOINT);
+    expect(migrated.localVlmModel).toBe("qwen2.5vl");
+  });
+
+  it("applies active SpatialCueProfile parameters live into Earcons, HapticEngine, and SpatialAudio", async () => {
+    const { useSettingsStore } = await import("./settingsStore");
+    const vibrateMock = vi.fn();
+    vi.stubGlobal("navigator", { vibrate: vibrateMock });
+
+    useSettingsStore.getState().setHapticEnabled(true);
+    useSettingsStore.getState().setHapticIntensity(1.0);
+    useSettingsStore.getState().setSpatialAudioEnabled(true);
+    useSettingsStore.getState().setSpatialCueProfileId("builtin.spatial-quiet-haptic");
+
+    expect(earcons.getActiveProfileSettings().boundaryEarconEnabled).toBe(false);
+    expect(earcons.getActiveProfileSettings().gainScale).toBe(0.35);
+    expect(hapticEngine.getActiveProfileSettings().profileScale).toBe(1.35);
+
+    const quietSpatial = spatialAudio.computeSpatialParameters(1000, 0, 1000, 1000);
+    expect(quietSpatial.pan).toBeCloseTo(0.5, 4);
+    expect(quietSpatial.baseFreq).toBe(480);
+
+    hapticEngine.vibrateBoundary();
+    expect(vibrateMock).toHaveBeenCalledWith([32, 41, 32]);
+
+    // Switch back to High-Definition Dense Layout
+    useSettingsStore.getState().setSpatialCueProfileId("builtin.spatial-high-definition");
+    const hdSpatial = spatialAudio.computeSpatialParameters(1000, 0, 1000, 1000);
+    expect(hdSpatial.pan).toBeCloseTo(1.0, 4);
+    expect(hdSpatial.baseFreq).toBe(960);
+    expect(earcons.getActiveProfileSettings().gainScale).toBe(1.25);
+
+    // Restore default
+    useSettingsStore.getState().setSpatialCueProfileId("builtin.spatial-default");
+    vi.unstubAllGlobals();
   });
 });

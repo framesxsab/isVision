@@ -651,8 +651,11 @@ export default function ReaderPage() {
             "polite"
           );
         } else {
+          const pluginPart = importedDoc.metadata.parserPluginName
+            ? ` Structured with ${importedDoc.metadata.parserPluginName}.`
+            : "";
           announce(
-            `Imported ${entry.title} with ${importedDoc.blocks.length} structured sections.`,
+            `Imported ${entry.title} with ${importedDoc.blocks.length} structured sections.${pluginPart}`,
             "polite"
           );
         }
@@ -1095,6 +1098,14 @@ export default function ReaderPage() {
           {title && (
             <div className="mb-4 pb-2 border-b border-surface-border/60">
               <h2 className="text-2xl font-bold text-white mb-1">{title}</h2>
+              {doc?.metadata?.parserPluginName && (
+                <p
+                  data-testid="reader-parser-plugin-badge"
+                  className="inline-flex items-center px-2.5 py-0.5 mb-1.5 rounded-full text-xs font-medium bg-sky-950/60 text-sky-200 border border-sky-400/40"
+                >
+                  Structured with {doc.metadata.parserPluginName}
+                </p>
+              )}
               {chunks.length > 0 && (
                 <p
                   className="text-xs text-gray-400"

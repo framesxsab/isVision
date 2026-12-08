@@ -138,7 +138,7 @@ class TestReleasePreflight(unittest.TestCase):
         report = preflight.run_preflight(REPO_ROOT)
         self.assertTrue(report.ok, msg=preflight.format_report(report))
         statuses = {a.filename: a.status for a in report.artifacts}
-        self.assertEqual(statuses.get("isvision-desktop-0.8.0-windows-x64.exe"), "pass")
+        self.assertEqual(statuses.get("isvision-desktop-1.0.0-windows-x64.exe"), "pass")
 
 
 if __name__ == "__main__":

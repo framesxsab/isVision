@@ -10,9 +10,23 @@
  * - activate: crisp tap
  */
 
+import { subscribeSpatialCueRuntime } from "./spatialCueRuntime";
+
+export interface EarconSpatialCueInput {
+  id: string;
+  pitchRangeHz: readonly [number, number];
+  boundaryEarconEnabled: boolean;
+  earconGainScale?: number;
+  earconPitchScale?: number;
+}
+
 class EarconsImpl {
   private ctx: AudioContext | null = null;
   private enabled = true;
+  private gainScale = 1.0;
+  private pitchScale = 1.0;
+  private boundaryEarconEnabled = true;
+  private activeProfileId = "builtin.spatial-default";
 
   private getContext(): AudioContext | null {
     if (!this.ctx && typeof window !== "undefined" && "AudioContext" in window) {
@@ -23,6 +37,26 @@ class EarconsImpl {
 
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
+  }
+
+  applySpatialCueProfile(profile: EarconSpatialCueInput) {
+    this.activeProfileId = profile.id;
+    this.boundaryEarconEnabled = Boolean(profile.boundaryEarconEnabled);
+    const rawGain = profile.earconGainScale ?? 1.0;
+    this.gainScale = Math.max(0, Math.min(2, Number.isFinite(rawGain) ? rawGain : 1.0));
+    const derivedPitch =
+      ((profile.pitchRangeHz[0] + profile.pitchRangeHz[1]) / 2) / 500;
+    const rawPitch = profile.earconPitchScale ?? derivedPitch;
+    this.pitchScale = Math.max(0.5, Math.min(2.0, Number.isFinite(rawPitch) ? rawPitch : 1.0));
+  }
+
+  getActiveProfileSettings() {
+    return {
+      profileId: this.activeProfileId,
+      gainScale: this.gainScale,
+      pitchScale: this.pitchScale,
+      boundaryEarconEnabled: this.boundaryEarconEnabled,
+    };
   }
 
   /** Rising two-note chime — success, confirmation */
@@ -57,11 +91,13 @@ class EarconsImpl {
 
   /** Rising boundary pulse — entering a spatial text line or region */
   boundaryEnter() {
+    if (!this.boundaryEarconEnabled) return;
     this.playTone([680, 920], [0.03, 0.035], "sine", 0.1);
   }
 
   /** Falling boundary pulse — leaving a spatial text line or region */
   boundaryLeave() {
+    if (!this.boundaryEarconEnabled) return;
     this.playTone([420, 260], [0.03, 0.035], "triangle", 0.08);
   }
 
@@ -71,15 +107,16 @@ class EarconsImpl {
     type: OscillatorType,
     volume: number
   ) {
-    if (!this.enabled) return;
+    if (!this.enabled || this.gainScale <= 0) return;
     const ctx = this.getContext();
     if (!ctx) return;
     if (ctx.state === "suspended") ctx.resume();
 
+    const scaledVolume = Math.max(0.002, Math.min(0.5, volume * this.gainScale));
     let offset = ctx.currentTime;
 
     for (let i = 0; i < frequencies.length; i++) {
-      const freq = frequencies[i]!;
+      const freq = Math.max(80, Math.min(4000, frequencies[i]! * this.pitchScale));
       const dur = durations[i] ?? 0.05;
 
       const osc = ctx.createOscillator();
@@ -88,7 +125,7 @@ class EarconsImpl {
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0, offset);
-      gain.gain.linearRampToValueAtTime(volume, offset + 0.005);
+      gain.gain.linearRampToValueAtTime(scaledVolume, offset + 0.005);
       gain.gain.exponentialRampToValueAtTime(0.001, offset + dur);
 
       osc.connect(gain);
@@ -101,11 +138,12 @@ class EarconsImpl {
   }
 
   private playNoise(duration: number, volume: number) {
-    if (!this.enabled) return;
+    if (!this.enabled || this.gainScale <= 0) return;
     const ctx = this.getContext();
     if (!ctx) return;
     if (ctx.state === "suspended") ctx.resume();
 
+    const scaledVolume = Math.max(0.002, Math.min(0.5, volume * this.gainScale));
     const now = ctx.currentTime;
     const bufferSize = Math.floor(ctx.sampleRate * duration);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
@@ -119,7 +157,7 @@ class EarconsImpl {
     source.buffer = buffer;
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(volume, now);
+    gain.gain.setValueAtTime(scaledVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     const filter = ctx.createBiquadFilter();
@@ -140,3 +178,8 @@ class EarconsImpl {
 }
 
 export const earcons = new EarconsImpl();
+
+subscribeSpatialCueRuntime((state) => {
+  earcons.setEnabled(state.earconsEnabled);
+  earcons.applySpatialCueProfile(state.profile);
+});

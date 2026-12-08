@@ -88,8 +88,8 @@ export async function describeVisualScene(
   return data.description;
 }
 
-export type VisionProviderSource = "cloud_ai" | "offline_ocr";
-export type VisionSourceLabel = "Cloud AI" | "Offline OCR (On-Device)";
+export type VisionProviderSource = "cloud_ai" | "offline_ocr" | "local_vlm";
+export type VisionSourceLabel = string;
 
 export interface VisionDescriptionWithProvider {
   description: string;

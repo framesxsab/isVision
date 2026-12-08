@@ -15,6 +15,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import {
   describeVisualSceneWithFallback,
   triageVisualScene,
+  type VisionDescriptionWithProvider,
   type VisionProviderSource,
   type VisionSourceLabel,
   type VisionTriage,
@@ -90,12 +91,14 @@ export function useVisionAssistant() {
   const [framingStatus, setFramingStatus] = useState<FrameAnalysisResult | null>(null);
   const [autoCaptureEnabled, setAutoCaptureEnabled] = useState(false);
   const [resultProviderLabel, setResultProviderLabel] = useState<VisionSourceLabel | null>(null);
+  const [providerFallbackNotice, setProviderFallbackNotice] = useState<string | null>(null);
   const [ocrLayout, setOcrLayout] = useState<CapturedOcrLayout | null>(null);
   const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
 
   const announce = useAnnounce();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const captureAbortRef = useRef<AbortController | null>(null);
+  const lastCapturedImageRef = useRef<string | null>(null);
   const retainHistory = useSettingsStore((s) => s.visionRetainHistory);
   const retainHistoryRef = useRef(retainHistory);
   retainHistoryRef.current = retainHistory;
@@ -105,6 +108,9 @@ export function useVisionAssistant() {
   const kioskMode = useSettingsStore((s) => s.kioskMode);
   const kioskModeRef = useRef(kioskMode);
   kioskModeRef.current = kioskMode;
+  const localVlmEnabled = useSettingsStore((s) => s.localVlmEnabled);
+  const localVlmEnabledRef = useRef(localVlmEnabled);
+  localVlmEnabledRef.current = localVlmEnabled;
 
   const autoCaptureRef = useRef(autoCaptureEnabled);
   autoCaptureRef.current = autoCaptureEnabled;
@@ -374,6 +380,101 @@ export function useVisionAssistant() {
     [announce]
   );
 
+  const runVisionWithSdkOrFallback = useCallback(
+    async ({
+      base64Image,
+      prompt,
+      activeMode,
+      activeTarget,
+      signal,
+    }: {
+      base64Image: string;
+      prompt: string;
+      activeMode: VisionMode;
+      activeTarget?: string;
+      signal: AbortSignal;
+    }): Promise<VisionDescriptionWithProvider> => {
+      lastCapturedImageRef.current = base64Image;
+
+      if (localVlmEnabledRef.current && !kioskModeRef.current) {
+        const { pluginRegistry } = await import("@/sdk/pluginRegistry");
+        const vlmResult = await pluginRegistry.runVisionRecognition(
+          "builtin.local-vlm-bridge",
+          {
+            image: base64Image,
+            promptMode: activeMode,
+            targetObject: activeTarget,
+            signal,
+          }
+        );
+
+        if (vlmResult.ok && vlmResult.data) {
+          setProviderFallbackNotice(null);
+          return {
+            description: vlmResult.data.text,
+            provider: "local_vlm",
+            providerLabel: vlmResult.data.providerLabel,
+          };
+        }
+
+        if (signal.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
+
+        const fallbackMsg =
+          "Local VLM unavailable. Switched automatically to Offline OCR.";
+        setProviderFallbackNotice(fallbackMsg);
+        announce(fallbackMsg, "polite");
+
+        const ocrResult = await pluginRegistry.runVisionRecognition(
+          "builtin.offline-ocr",
+          {
+            image: base64Image,
+            promptMode: activeMode,
+            signal,
+          }
+        );
+        if (ocrResult.ok && ocrResult.data) {
+          return {
+            description: ocrResult.data.text,
+            provider: "offline_ocr",
+            providerLabel: "Offline OCR (On-Device)",
+            ocrConfidence: ocrResult.data.confidence,
+            ocrLines: ocrResult.data.boxes?.map((box, idx) => ({
+              id: `ocr-line-${idx}`,
+              x0: box.x0,
+              y0: box.y0,
+              x1: box.x1,
+              y1: box.y1,
+              text: box.text,
+              confidence: box.confidence,
+              blockIndex: 0,
+              lineIndex: idx,
+              words: [],
+            })),
+            imageDimensions: ocrResult.data.imageDimensions ?? null,
+          };
+        }
+
+        throw new Error(
+          ocrResult.error ||
+            vlmResult.error ||
+            "Both Local VLM and Offline OCR failed."
+        );
+      }
+
+      setProviderFallbackNotice(null);
+      return describeVisualSceneWithFallback({
+        base64Image,
+        context: prompt,
+        mode: activeMode,
+        offlineOcrOnly: offlineOcrOnlyRef.current,
+        signal,
+      });
+    },
+    [announce]
+  );
+
   const captureAndDescribe = useCallback(
     async (customContext?: string) => {
       if (state === "analyzing" || state === "capturing") return;
@@ -428,11 +529,11 @@ export function useVisionAssistant() {
         const prompt =
           customContext || buildVisionPrompt(activeMode, { target: activeTarget });
         const visionStart = performance.now();
-        const result = await describeVisualSceneWithFallback({
+        const result = await runVisionWithSdkOrFallback({
           base64Image: frame.base64,
-          context: prompt,
-          mode: activeMode,
-          offlineOcrOnly: offlineOcrOnlyRef.current,
+          prompt,
+          activeMode,
+          activeTarget,
           signal: abort.signal,
         });
         const visionDurationMs = performance.now() - visionStart;
@@ -484,7 +585,7 @@ export function useVisionAssistant() {
         if (captureAbortRef.current === abort) captureAbortRef.current = null;
       }
     },
-    [state, announce, processVisionResult]
+    [state, announce, processVisionResult, runVisionWithSdkOrFallback]
   );
 
   const describeFromFile = useCallback(
@@ -514,11 +615,11 @@ export function useVisionAssistant() {
 
         const prompt = buildVisionPrompt(activeMode, { target: activeTarget });
         const visionStart = performance.now();
-        const result = await describeVisualSceneWithFallback({
+        const result = await runVisionWithSdkOrFallback({
           base64Image: base64,
-          context: prompt,
-          mode: activeMode,
-          offlineOcrOnly: offlineOcrOnlyRef.current,
+          prompt,
+          activeMode,
+          activeTarget,
           signal: abort.signal,
         });
         const visionDurationMs = performance.now() - visionStart;
@@ -569,7 +670,7 @@ export function useVisionAssistant() {
         if (captureAbortRef.current === abort) captureAbortRef.current = null;
       }
     },
-    [announce, processVisionResult]
+    [announce, processVisionResult, runVisionWithSdkOrFallback]
   );
 
   const repeatDescription = useCallback(() => {
@@ -580,11 +681,15 @@ export function useVisionAssistant() {
     }
   }, [description]);
 
+  const getLastCapturedImage = useCallback(() => lastCapturedImageRef.current, []);
+
   const clearHistory = useCallback(() => {
+    lastCapturedImageRef.current = null;
     setDescription("");
     setDocument(null);
     setTriage(null);
     setResultProviderLabel(null);
+    setProviderFallbackNotice(null);
     setTactileRecommendation(null);
     setOcrLayout(null);
     setOcrConfidence(null);
@@ -597,10 +702,12 @@ export function useVisionAssistant() {
 
   useEffect(() => {
     function handleWipe() {
+      lastCapturedImageRef.current = null;
       setDescription("");
       setDocument(null);
       setTriage(null);
       setResultProviderLabel(null);
+      setProviderFallbackNotice(null);
       setTactileRecommendation(null);
       setOcrLayout(null);
       setOcrConfidence(null);
@@ -692,8 +799,10 @@ export function useVisionAssistant() {
     document,
     triage,
     resultProviderLabel,
+    providerFallbackNotice,
     ocrLayout,
     ocrConfidence,
+    getLastCapturedImage,
     tactileRecommendation,
     framingStatus,
     autoCaptureEnabled,

@@ -15,6 +15,12 @@ import {
   getOsInspectorStatus,
   type OsInspectorStatus,
 } from "@/core/platform/osInspector";
+import {
+  LOCAL_VISION_MODELS,
+  probeLocalVisionCapabilities,
+  type LocalVisionCapabilityReport,
+} from "@/core/ai/localModelManager";
+import { ISVISION_SDK_VERSION, pluginRegistry } from "@/sdk";
 
 export default function DeviceDiagnosticsPage() {
   const [current, setCurrent] = useState<string | null>(deviceManager.getCurrentName());
@@ -24,6 +30,7 @@ export default function DeviceDiagnosticsPage() {
   const [nativeDiag, setNativeDiag] = useState<RuntimeDiagnostics | null>(null);
   const [shortcutStatus, setShortcutStatus] = useState<GlobalShortcutStatusReport | null>(null);
   const [osInspectorStatus, setOsInspectorStatus] = useState<OsInspectorStatus | null>(null);
+  const [localVisionCaps, setLocalVisionCaps] = useState<LocalVisionCapabilityReport | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [exportedJson, setExportedJson] = useState<string | null>(null);
   const announce = useAnnounce();
@@ -109,14 +116,16 @@ export default function DeviceDiagnosticsPage() {
   const refreshDiagnostics = useCallback(async () => {
     setDiagLoading(true);
     try {
-      const [diag, shortcuts, osInspector] = await Promise.all([
+      const [diag, shortcuts, osInspector, localVision] = await Promise.all([
         bridgeClient.getDiagnostics(),
         getDesktopShortcutStatus(),
         getOsInspectorStatus(),
+        probeLocalVisionCapabilities(),
       ]);
       setNativeDiag(diag);
       setShortcutStatus(shortcuts);
       setOsInspectorStatus(osInspector);
+      setLocalVisionCaps(localVision);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to fetch diagnostics";
       setError(msg);
@@ -375,6 +384,54 @@ export default function DeviceDiagnosticsPage() {
               {osInspectorStatus.lastError}
             </p>
           )}
+        </section>
+
+        <section
+          aria-labelledby="sdk-diag-heading"
+          data-testid="sdk-diagnostics-panel"
+          className="surface-panel border border-surface-border rounded-2xl p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 id="sdk-diag-heading" className="text-lg font-semibold text-stone-50">
+              Open-Source Plugin SDK &amp; Local Vision Readiness
+            </h2>
+            <span className="text-xs px-2.5 py-0.5 rounded bg-surface-2 text-stone-300 font-mono">
+              SDK v{ISVISION_SDK_VERSION}
+            </span>
+          </div>
+          <p className="text-xs text-stone-400 mb-3">
+            Hardware capability probe for opt-in on-device vision models (Florence-2 / SmolVLM descriptors) and fault-isolated SDK adapters. No model weights are bundled or auto-downloaded.
+          </p>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-surface-2 border border-surface-border">
+              <dt className="text-stone-400">WebGPU / WASM SIMD</dt>
+              <dd className="font-mono text-stone-100 mt-1">
+                {localVisionCaps?.webGpuAdapterAvailable
+                  ? `WebGPU Ready (${localVisionCaps.adapterSummary ?? "Adapter"})`
+                  : localVisionCaps?.webGpuApiPresent
+                    ? "WebGPU API present (no adapter)"
+                    : "WebGPU Unavailable"}
+                {" · "}
+                {localVisionCaps?.wasmSimdSupported ? "WASM SIMD Ready" : "WASM Baseline"}
+              </dd>
+            </div>
+            <div className="p-3 rounded-xl bg-surface-2 border border-surface-border">
+              <dt className="text-stone-400">Registered SDK Plugins &amp; Cue Profile</dt>
+              <dd className="font-mono text-stone-100 mt-1">
+                {pluginRegistry.listPlugins().length} registered ·{" "}
+                {pluginRegistry.getActiveSpatialCueProfile()?.name ?? "Default"}
+              </dd>
+            </div>
+            <div className="p-3 rounded-xl bg-surface-2 border border-surface-border">
+              <dt className="text-stone-400">Opt-In Model Catalog &amp; Kiosk Guard</dt>
+              <dd className="font-mono text-stone-100 mt-1">
+                {LOCAL_VISION_MODELS.length} models (Not Installed) ·{" "}
+                {localVisionCaps?.persistentCacheAllowed === false
+                  ? "Cache Blocked (Kiosk Mode)"
+                  : "Opt-In Cache Allowed"}
+              </dd>
+            </div>
+          </dl>
         </section>
 
         <section aria-labelledby="diag-heading" className="surface-panel border border-surface-border rounded-2xl p-5">

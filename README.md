@@ -1,183 +1,195 @@
-# isVision
+# isVision (`v1.0.0-rc`)
 
-An open, practical accessibility platform for blind and visually impaired users combining structured document reading, offline braille translation, and native assistive device bridging.
+An open-source, offline-capable accessibility platform for blind and visually impaired users — combining structured document reading, Liblouis braille translation, camera & local OCR/VLM assistance, OS-wide cursor exploration, personal memory tagging, and an open-source plugin SDK across a W3C Progressive Web App and standalone Windows x64 Desktop Shell.
 
 ---
 
-## 1. Problem
+## 1. Problem & Accessibility Approach
 
-Blind and low-vision users face significant barriers accessing structured digital materials (technical papers, code, tables, and STEM formulas). Mainstream tools either flatten rich hierarchical structure into plain auditory streams or require expensive ($3,000–$8,000) proprietary refreshable braille displays with fragmented, driver-dependent software. Furthermore, web applications attempting to communicate with local assistive daemons (like BRLTTY) encounter browser Mixed Content and Private Network Access blocks.
+Blind and low-vision readers frequently encounter tools that flatten semantic structure (headings, source code indentation, table headers, and math expressions) into linear text, require expensive proprietary braille hardware drivers, or force browser users to fight Mixed Content and Private Network Access blocks when connecting to local assistive daemons such as BRLTTY.
 
-## 2. What isVision Does
+isVision addresses these barriers with a canonical `AccessibleDocument` intermediate representation, offline WebAssembly runtimes (Liblouis, Tesseract.js v7, PDF.js), screen-reader-first ARIA and keyboard parity, strict least-privilege desktop IPC (`["core:default"]`), and zero-fabrication safety boundaries on high-stakes clinical text.
 
-isVision bridges modern multimodal AI and structured document representations to physical assistive hardware and screen readers:
-- **Canonical Accessible Document Representation**: Parses web articles, markdown, and text into a structured tree (`AccessibleDocument`) with specialized nodes for headings, code blocks, tables, and math.
-- **Offline Grade 1, Grade 2 & Computer Braille**: Translates prose, math, and source code in real time using WebAssembly Liblouis (supporting English UEB, 8-Dot Computer Braille, French, German, Spanish, Hindi, and Nemeth Math) plus offline `.brf` export.
-- **Dual Runtime Architecture**: Operates both as a zero-install W3C Progressive Web App and as a secure, native desktop application (Tauri 2) with direct in-process IPC.
-- **Assistive Device Bridge**: Dispatches tactile cell frames and structured text blocks to BRLTTY or serial tactile actuators without requiring users to act as system administrators.
+---
 
-## 3. Primary Workflow
+## 2. Core Platform Capabilities (`v1.0.0-rc`)
+
+### Accessibility-First Reading, Braille & Voice Core
+
+- **Screen Reader Mode (`Alt+Shift+S`)**: Available in Onboarding Step 1, Settings, and globally via `Alt+Shift+S`. Suppresses built-in Web Speech TTS immediately so NVDA, JAWS, Narrator, or VoiceOver handle speech without double-talking, while keeping `aria-live` announcements, earcons, haptics, and Braille output active.
+- **Focused 4-Item Primary Navigation**: Top-level navigation keeps daily workflows concise (**Reader**, **AI Vision**, **Tactile Output**, **Settings**), with secondary and developer routes grouped inside a collapsed-by-default **Advanced / Developer** disclosure.
+- **3-Tier Offline PDF & Local File Import**: Parses `.md`, `.txt`, `.html`, `.docx`, `.epub`, `.pdf`, and source code files 100% locally (`fileImporter.ts`, `pdfImporter.ts`) with three PDF tiers (Tagged `getStructTree()`, Untagged visual reading-order fallback, and Scanned/Image-Only on-device OCR via `/pdf/` + `/ocr/`), persistent IndexedDB library storage, reading-position restoration, and bookmarks.
+- **Structural Math AST Navigation**: Zero-dependency recursive-descent parser (`mathAst.ts`) for LaTeX and MathML supporting non-visual sub-expression zoom (`Enter`, `Backspace`/`Escape`, `ArrowLeft`, `ArrowRight`) in Structured Reader.
+- **Offline Liblouis Braille, `.brf` Export & Bidirectional Input**: Real-time WebAssembly Liblouis translation across 7 selectable tables (`en-g2`, `fr-g2`, `de-g2`, `en-comp8` 8-Dot Computer Braille, `es-g1`, `hi-g1`, `nemeth`), 100% offline NABCC `.brf` export (40/80-cell wrapping, 25-line `\f` pagination), and typed `BrailleInputEvent` routing (`pan_left`, `pan_right`, `prev_block`, `next_block`, `route_cursor`) across WebSocket, Tauri (`isvision_bridge_input`), Python BrlAPI, and Hardware Emulator.
+- **Offline Voice Command Fallback & Global Desktop Shortcuts**: Pure deterministic `voiceCommandParser.ts` with an accessible **Local / Manual Command Input** fallback on `VoiceNavPage` when offline or when `SpeechRecognition` is unavailable. In the Tauri Desktop shell, `Ctrl+Alt+R` (`CommandOrControl+Alt+R`) opens clipboard text straight into Structured Reader and `Ctrl+Alt+B` (`CommandOrControl+Alt+B`) sends clipboard text directly to Tactile Output.
+
+### Hospital, Clinical & Everyday Privacy Utilities
+
+- **AI Vision Framing Guidance & Offline OCR Spatial Touch-to-Explore**: ~2.5 FPS live camera framing feedback (`frameAnalyzer.ts`), optional **Auto-Capture when steady**, **Private / Offline OCR Only** (`tesseract.js` v7 via `/ocr/`), and normalized `[0..1]` line/word bounding-box exploration (`OcrDocumentSurface.tsx`) with boundary earcons, haptic pulses, stereo spatial audio cues, and full arrow-key parity.
+- **High-Stakes Medication, Lab & Receipt Extractors**: Deterministic, zero-network `structuredExtractors.ts` detects prescriptions (medication, strength, dosage, expiry, Rx#, refills, warnings, low-confidence pharmacist verification banners), clinical lab tables (out-of-range flags, follow-up dates), and receipts/invoices, prepending priority **Key Highlights** with one-click `.brf` and `.txt` export.
+- **Zero-Persistence Shared / Clinic Kiosk Mode (`Alt+Shift+W`)**: Settings toggle (`kioskMode`) enables `screenReaderMode` and `offlineOcrOnly`, blocks IndexedDB, `sessionStorage`, and persistent model/vault writes, and provides an **End Session & Wipe Data** button + global `Alt+Shift+W` shortcut that clears Reader documents, OCR layouts, tactile handoffs, OS inspector trails, volatile vault items, and Visual Q&A history.
+
+### OS-Wide Windows Cursor & Touch Explorer
+
+- **Win32 UI Automation (`Ctrl+Alt+I`)**: In the Windows Tauri desktop shell, `os_inspector.rs` runs `uiautomation v0.25.3` on a dedicated background MTA thread (opt-in OFF by default with `Condvar` parking for zero idle CPU, ~130 ms deduplicated polling), redacts password fields to `"Password field (content hidden)"`, and toggles globally via `Ctrl+Alt+I` (`CommandOrControl+Alt+I`).
+- **Spatial Audio & Tactile Control Feedback**: Hovered desktop controls trigger stereo spatial audio, boundary earcons, haptics, `aria-live="polite"` announcements honoring `screenReaderMode`, and a volatile 5-item inspection trail.
+
+### Personal Recognition Memory Vault & Encrypted Backup
+
+- **Known Item Tagging & Matching (`/vault`)**: Stores user-authored known item tags (`medication`, `document`, `household`, `personal`) locally in IndexedDB (`isvision-personal-vault`) and automatically matches AI Vision OCR output via priority exact code matching and token/bigram fingerprint matching (`itemMatcher.ts`) plus optional `BarcodeDetector` probing and one-click **Save to My Item Vault**.
+- **Accessible Reconnect & Routine Hub**: Collapsible under `Advanced / Developer` (preserving the 4-item primary nav) with tabs for **Known Items**, **Reconnect Contacts** (due/overdue nudges, `mailto:` / `tel:` / editable draft handoff), and **Daily Routines**.
+- **Native Web Crypto Backup & Restore (`.isv-vault.json`)**: Passphrase-protected export/restore using `PBKDF2-SHA256` (`600,000` iterations, random 16-byte salt + 12-byte IV) and `AES-256-GCM` authenticated encryption (`vaultCrypto.ts`), with atomic schema verification before replacing live state.
+
+### Open-Source Plugin SDK, Local VLM Bridge & Follow-Up Visual Q&A
+
+- **Versioned Plugin SDK (`pwa/src/sdk/`, `sdkVersion: "1.0.0"`)**: Fault-isolated contracts for `DocumentParserPlugin`, `VisionRecognitionPlugin`, `SpatialCueProfile`, and `AssistiveTransportPlugin` (`pluginRegistry.ts`), wired live into:
+  - `fileImporter.ts` + `ReaderPage.tsx` (custom/specialized parsers such as `example.clinic-discharge-summary` run before generic fallback and announce `"Structured with <pluginName>"` via `aria-live="polite"`),
+  - `spatialCueRuntime.ts` + `Earcons.ts` + `HapticEngine.ts` + `SpatialAudio.ts` (persisted `spatialCueProfileId` across 4 built-in profiles including `Quiet Clinic (Haptic-First)`), and
+  - `DeviceDiagnosticsPage.tsx` / `SettingsPage.tsx` (Opt-In Local Vision Model Manager with WebGPU/WASM SIMD probe, SHA-256 verification, and Kiosk cache guard).
+- **18-Fixture Synthetic Clinical Benchmark Suite**: Deterministic evaluation (`clinicalEvaluation.test.ts`) verifying prescription field extraction, safety banners, low-confidence warnings, clinical lab out-of-range detection, receipts, discharge summary plugin output, and malformed OCR resilience.
+- **Loopback-Only Local VLM Bridge (`builtin.local-vlm-bridge`)**: Connects strictly to user-hosted `http://127.0.0.1:*` or `http://localhost:*` endpoints (Ollama `/api/generate`, `/api/chat`, or OpenAI-compatible `/v1/chat/completions`) with strict SSRF host/scheme/credential rejection (`localVlmPlugin.ts`) and automatic fault-isolated fallback to `builtin.offline-ocr`.
+- **Follow-Up Visual Q&A (`visionFollowUpQa.ts`)**: Accessible **Ask a Follow-Up Question** form + quick-question chips (*"What is the expiry date?"*, *"What is the dosage?"*, *"What is the total amount?"*, *"Any warnings?"*) on `VisionAssistantPage`. Routes to Local VLM if active and reachable, or answers deterministically 100% offline from captured OCR text and `structuredExtractors` — explicitly returning `"Not found in the captured text; verify with a caregiver or pharmacist."` when absent, with volatile history cleared on `Alt+Shift+W`.
+
+---
+
+## 3. Architecture & Runtime Modes
 
 ```text
-Import Text / URL / Camera
-           │
-           ▼
-Structured Reader
-(H1–H6, Code Indentation, Table Grid Navigation)
-           │
-           ▼
-Tactile Lab
-(Grade 1 / Grade 2 Liblouis Translation)
-           │
-           ▼
-Assistive Device Bridge
-(Desktop Tauri IPC or Authenticated Loopback Companion)
-           │
-           ▼
-BRLTTY / Refreshable Braille Hardware
+┌──────────────────────────────────────────────────────────────────────┐
+│                        REACT / VITE PWA (v1.0.0-rc)                  │
+│  AccessibleDocument • Liblouis WASM • Tesseract OCR • Plugin SDK     │
+└──────────────────────────────────────────────────────────────────────┘
+                                   │
+                    BridgeTransport Abstraction
+                   ┌───────────────┴───────────────┐
+                   ▼                               ▼
+       [TauriBridgeTransport]          [WebSocketBridgeTransport]
+                   │                               │
+     Tauri IPC (["core:default"])          ws://127.0.0.1:8765
+                   │                               │
+                   ▼                               ▼
+       ┌───────────────────────┐       ┌───────────────────────┐
+       │   TAURI RUST CORE     │       │   PYTHON COMPANION    │
+       │ - Embedded PWA        │       │ - Token auth          │
+       │ - Global shortcuts    │       │ - Frame queue         │
+       │ - Win32 UIA Inspector │       │ - BrlAPI mapping      │
+       └───────────┬───────────┘       └───────────┬───────────┘
+                   │                               │
+                   └───────────────┬───────────────┘
+                                   ▼
+                            BRLTTY / BrlAPI
+                                   │
+                                   ▼
+                        Physical Braille Display
 ```
-
-## 4. Demo
-
-- **Web Mode**: Run `npm run dev` in `pwa/` and visit `http://localhost:5173`.
-- **Desktop Mode**: Launch `dist/isvision-desktop-0.11.0-windows-x64.exe` for the native Windows shell.
-
-## 5. What Works Today
-
-- **Structured Reader, Three-Tier Local PDF Import & Structural Math Navigation**: Non-visual navigation across headings, line-by-line code with indentation announcements, table cell row/column coordinates, and interactive sub-expression math zoom (`Enter` / `Escape` / `Backspace` / `ArrowLeft` / `ArrowRight`) powered by a zero-dependency recursive-descent AST (`mathAst.ts`) for LaTeX and MathML. Supports **100% offline local file import** (`.md`, `.txt`, `.html`, `.docx`, `.epub`, `.pdf`, and source code files) with 3-tier PDF parsing (Tagged `getStructTree()`, Untagged reading-order fallback, and Scanned/Image-Only on-device OCR handoff via `/pdf/` + `/ocr/`), persistent IndexedDB storage, reading-position restoration, and per-document bookmarks.
-- **Screen Reader Mode**: First-class toggle in Onboarding Step 1, Settings, and globally via `Alt+Shift+S` that immediately cancels and suppresses built-in Web Speech TTS so NVDA, JAWS, Narrator, or VoiceOver handle speech without double-talking, while keeping `aria-live`, earcons, haptics, and Braille output active.
-- **Simplified 4-Item Navigation**: Top-level navigation focuses on daily workflows (**Reader**, **AI Vision**, **Tactile Output**, **Settings**), with secondary and diagnostic tools grouped under a collapsed-by-default **Advanced / Developer** disclosure.
-- **AI Vision Framing Guidance & 100% Offline OCR**: Real-time ~2.5 FPS camera framing evaluation (`frameAnalyzer.ts`) with debounced `aria-live="polite"` guidance, optional **Auto-Capture when steady**, and a **Private / Offline OCR Only** mode powered by local `tesseract.js` v7 assets (`/ocr/`, zero external CDN/network calls) with automatic offline fallback for text/document modes.
-- **Expanded Offline Braille Engine, `.brf` Export & Bidirectional Braille Input**: Instant Liblouis WASM translation across 7 selectable tables (`en-g2`, `fr-g2`, `de-g2`, `en-comp8` 8-Dot Computer Braille for code, `es-g1`, `hi-g1`, `nemeth`) with Service Worker caching, 100% offline `.brf` (NABCC ASCII) export (40/80-cell wrapping, 25-line `\f` pagination), and typed `BrailleInputEvent` support (`pan_left`, `pan_right`, `prev_block`, `next_block`, `route_cursor`) across WebSocket, Tauri typed event relay (`isvision_bridge_input`), Python BrlAPI mapping, and Hardware Emulator simulation controls.
-- **System-Wide Desktop Global Shortcuts (Phase C.1)**: In the Tauri Desktop shell, `CommandOrControl+Alt+R` (`Ctrl+Alt+R / Cmd+Option+R`) focuses isVision and loads plain text from the OS clipboard straight into Structured Reader, and `CommandOrControl+Alt+B` (`Ctrl+Alt+B / Cmd+Option+B`) sends OS clipboard text directly to Tactile Output / Braille. Conflicts register gracefully via `get_shortcut_status`, browser/PWA mode falls back safely to a no-op, and `capabilities/default.json` remains strictly scoped (`["core:default"]`).
-- **Entry Bundle Hygiene & Offline-Resilient Voice Command Routing (Phase C.2)**: Heavy `AccessibleDocument`, `inputAdapters`, `bridgeClient`, and `bridgeStore` imports in desktop shortcut listeners are deferred via dynamic `import()`, keeping the main PWA entry chunk lean (`292.35 kB` in `v0.11.0-rc`). Voice navigation routes through a pure, deterministic `voiceCommandParser.ts` module and exposes an accessible **Local / Manual Command Input** fallback (labeled text input, quick command triggers, and `aria-live="polite"` feedback) on `VoiceNavPage` when offline or when `SpeechRecognition` is unavailable, strictly honoring `screenReaderMode`.
-- **OCR Spatial Bounding Boxes & Interactive Touch-to-Explore (Phase D.1)**: `offlineOcrProvider.ts` requests structured layout blocks (`{ blocks: true }`) from `tesseract.js` v7 and returns normalized `[0..1]` line/word bounding boxes (`x0`, `y0`, `x1`, `y1`, `text`, `confidence`). **Explore Layout by Touch / Pointer** (`OcrDocumentSurface.tsx`, `VisionAssistantPage.tsx`, `TouchExplorerPage.tsx`) triggers boundary enter/leave earcons, haptic pulses, stereo spatial audio cues, and `aria-live="polite"` line announcements (honoring `screenReaderMode`), with full `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight` keyboard parity.
-- **High-Stakes Medication, Clinical Lab & Receipt Extractors (Phase D.1)**: Deterministic, zero-network `structuredExtractors.ts` detects prescription labels (medication, strength, dosage, expiry, Rx#, refills, warnings, low-confidence & pharmacist verification banners), clinical lab tables (numeric rows, out-of-range flags, follow-up dates), and receipts/invoices, prepending priority **Key Highlights** to `AccessibleDocument` with one-click `.brf` and `.txt` export in Reader and AI Vision.
-- **Zero-Persistence Shared / Clinic Kiosk Mode (Phase D.1)**: Exposed in Settings (`kioskMode`) under **Shared / Clinic Kiosk Privacy**, automatically enabling `screenReaderMode` and `offlineOcrOnly`, keeping imported documents, OCR captures, and tactile handoffs strictly in volatile memory (zero IndexedDB or `sessionStorage` persistence), and providing a prominent **End Session & Wipe Data** action (`Alt+Shift+W`) with `aria-live="polite"` confirmation.
-- **OS-Wide Windows Cursor & Touch Explorer (Phase D.2)**: In the Windows Tauri desktop shell, `os_inspector.rs` runs `uiautomation v0.25.3` on a dedicated background MTA thread (opt-in OFF by default with `Condvar` parking for zero idle CPU, ~130 ms deduplicated element polling), redacts password fields to `"Password field (content hidden)"`, and toggles globally via conflict-resilient `CommandOrControl+Alt+I` (`Ctrl+Alt+I / Cmd+Option+I`). In Touch Explorer (**OS-Wide Explorer**, `OsInspectorPanel.tsx`), hovered controls trigger stereo spatial audio, boundary earcons, haptics, `aria-live="polite"` announcements honoring `screenReaderMode`, and a volatile 5-item trail wiped by Clinic Kiosk `Alt+Shift+W`, with a clean Web/PWA fallback.
-- **Personal Recognition Memory Vault, Reconnect & Routine Hub, and Encrypted Backup (Phase D.3)**: Persists user-authored known item tags (`medication`, `document`, `household`, `personal`) locally in IndexedDB (`isvision-personal-vault`) and automatically matches AI Vision OCR output via priority exact normalized code matching (`confidence: 1.0`) and token/bigram fingerprint matching with optional silent `BarcodeDetector` probing plus one-click **Save to My Item Vault**. Exposed at `/vault` inside the collapsible `Advanced / Developer` disclosure (preserving 4 primary nav items) and linked from Settings and AI Vision, offering accessible tabs for **Known Items**, **Reconnect Contacts** (deterministic due/overdue nudges, **Mark Reconnected Today**, `mailto:` / `tel:` / editable draft handoff), and **Daily Routines** (non-punitive local streaks). Supports passphrase-protected `.isv-vault.json` export/restore via native Web Crypto (`PBKDF2-SHA256` 600,000 iterations + `AES-256-GCM`) and full volatile-only isolation in Clinic Kiosk Mode (`kioskMode` / `Alt+Shift+W`).
-- **Desktop Shell (`v0.11.0-rc`)**: Standalone 19.48 MB Windows x64 binary (`dist/isvision-desktop-0.11.0-windows-x64.exe`) with embedded PWA, Liblouis WASM + 38 table assets, local `/ocr/`, `/pdf/pdf.worker.min.mjs` + `pdfjs-dist` chunk, global shortcut plugin (`tauri-plugin-global-shortcut` + `arboard`), and Win32 UI Automation (`uiautomation v0.25.3`), with zero Chromium overhead (powered by OS WebView2).
-- **Secure Native IPC**: Frontend communicates over explicit, least-privilege Tauri commands (`isvision_bridge_connect`, `isvision_bridge_send`, `clear_display`) and a single typed inbound event (`isvision_bridge_input`), eliminating browser loopback socket restrictions.
-- **Zero-Friction Desktop Experience**: In desktop mode, manual pairing tokens are eliminated because the webview and Rust core share a single local application trust boundary.
-- **Diagnostics & Health**: Full internal status panel reporting runtime mode, bridge state, BRLTTY connectivity, and precached offline tables without leaking sensitive data or API keys.
-
-## 6. Measured Evidence
-
-Every claim in isVision belongs to an explicit evidence tier (see [`docs/release-evidence-v0.11.0.md`](docs/release-evidence-v0.11.0.md)):
-
-| Verification Tier | Measured Metric | Result | Status |
-|---|---|---|---|
-| **AUTOMATED-TESTED** | Frontend Unit Tests (Vitest) | 463 passed (51 files) | Verified |
-| **AUTOMATED-TESTED** | Automated Axe-Core A11y Checks (Playwright) | 121 tests passed; 0 detected violations in tested views | Verified |
-| **AUTOMATED-TESTED** | Rust Desktop Core & UIA Inspector (`cargo test`) | 12 passed | Verified |
-| **AUTOMATED-TESTED** | Companion Protocol, Auth & Input Mapping (Python) | 81 passed, 1 skipped (Real BRLTTY) | Verified |
-| **PACKAGED-TESTED** | Desktop Binary Size (`v0.11.0-rc`) | 19.48 MB (`20,427,776` bytes, `dist/isvision-desktop-0.11.0-windows-x64.exe`) | Verified |
-| **PACKAGED-TESTED** | Companion Standalone Size | 13.92 MB (`isvision-companion-0.3.0-windows-x64.exe`) | Verified |
-| **DEPLOYED-TESTED** | Local Bridge Roundtrip Latency | 0.469 ms p50 / 0.896 ms p95 (100 samples) | Verified |
-| **DEVICE-TESTED** | Real Braille Display Validation | **NOT PERFORMED (DEVICE NOT AVAILABLE)** | **BLOCKED** |
-| **USER-VALIDATED** | Real Braille User Studies | **NOT PERFORMED (0 participants recruited)** | **UNVALIDATED** |
-
-## 7. Desktop / Web Modes
 
 | Feature | Web Mode (PWA) | Desktop Mode (Tauri Shell) |
 |---|---|---|
 | **Distribution** | Static HTTPS Web Application | Standalone Windows x64 Executable |
-| **Runtime** | Browser Engine (Chromium, Firefox, Safari) | Native Rust Core + Microsoft Edge WebView2 |
+| **Runtime** | Browser Engine (Chromium, Firefox, Safari) | Native Rust Core + OS Microsoft Edge WebView2 |
 | **Local Bridge Transport** | Authenticated Loopback WebSocket (`ws://127.0.0.1:8765`) | Direct Native IPC (`TauriBridgeTransport`) |
-| **Browser Mixed-Content / PNA** | Subject to browser loopback policies | **Bypassed completely (Zero loopback)** |
-| **Pairing Model** | Manual token entry required | **Automatic / zero-friction process boundary** |
-| **Offline Support** | Workbox Precache Service Worker | Built-in offline bundle + local cache |
+| **Global Shortcuts & OS Explorer** | Safe no-op fallback (`Alt+Shift+S` / `Alt+Shift+W` / `F6` active) | `Ctrl+Alt+R`, `Ctrl+Alt+B`, `Ctrl+Alt+I` (Win32 UIA) |
+| **Offline Support** | Workbox Precache Service Worker (`57` entries) | Embedded offline PWA + `/tables/`, `/ocr/`, `/pdf/` |
 
-## 8. Architecture
+---
 
-```text
-┌─────────────────────────────────────────────────────────────┐
-│                      REACT / VITE PWA                       │
-│    AccessibleDocument  •  Liblouis WASM  •  AriaLive / Audio│
-└─────────────────────────────────────────────────────────────┘
-                               │
-                BridgeTransport Abstraction
-               ┌───────────────┴───────────────┐
-               ▼                               ▼
-    [TauriBridgeTransport]          [WebSocketBridgeTransport]
-               │                               │
-       Tauri IPC Commands              ws://127.0.0.1:8765
-               │                               │
-               ▼                               ▼
-     ┌───────────────────┐           ┌───────────────────┐
-     │  TAURI RUST CORE  │           │ PYTHON COMPANION  │
-     │  - Pinned sidecar │           │ - Token auth      │
-     │  - Safe relay     │           │ - Frame queue     │
-     └─────────┬─────────┘           └─────────┬─────────┘
-               │                               │
-               └───────────────┬───────────────┘
-                               ▼
-                        BRLTTY / BrlAPI
-                               │
-                               ▼
-                   Physical Braille Display
-```
+## 4. Measured Evidence (`v1.0.0-rc`)
 
-## 9. Installation
+Every claim in isVision is separated into explicit verification tiers (see [`docs/release-evidence-v1.0.0.md`](docs/release-evidence-v1.0.0.md)):
 
-### Desktop Release Candidate (Windows x64)
-1. Download `isvision-desktop-0.11.0-windows-x64.exe` from the latest release.
-2. Verify SHA-256 checksum:
+| Verification Tier | Measured Metric | Result | Status |
+|---|---|---|---|
+| **AUTOMATED-TESTED** | Frontend Unit & Integration Tests (Vitest) | **486 passed** (56 test files, 0 failed) | Verified |
+| **AUTOMATED-TESTED** | Clinical & Accessibility Benchmark (`clinicalEvaluation.test.ts`) | **18/18** clinical/stress + **2/2** discharge fixtures (`100%` kind & Rx field accuracy) | Verified |
+| **AUTOMATED-TESTED** | Voice Command Benchmark (`voiceEvaluation.test.ts`) | **27/27** utterances (`0.00%` False Execution Rate) | Verified |
+| **AUTOMATED-TESTED** | Automated Axe-Core A11y & E2E Checks (Playwright) | **126 passed**, **0 failed**, **0 detected axe-core violations** | Verified |
+| **AUTOMATED-TESTED** | Rust Desktop Core & UIA Inspector (`cargo test`) | **12 passed**, **0 failed** | Verified |
+| **AUTOMATED-TESTED** | Companion Protocol, Auth, Preflight & Input Mapping (Python) | **81 passed**, **1 skipped** (Real BRLTTY) | Verified |
+| **PACKAGED-TESTED** | PWA Main Entry Chunk (`index-CL1yoi8_.js`) | **297.02 kB** (`297,020` bytes raw; `93.86 kB` gzip; 0 TS errors) | Verified |
+| **PACKAGED-TESTED** | Desktop Standalone Binary (`v1.0.0-rc`) | **19.50 MB** (`20,446,208` bytes, `dist/isvision-desktop-1.0.0-windows-x64.exe`) | Verified |
+| **PACKAGED-TESTED** | Automated Release & Offline Asset Preflight | **PASSED (0 error(s))** (`tables/` 36, `ocr/` 8, `pdf/` 1) | Verified |
+| **DEPLOYED-TESTED** | Local Bridge Roundtrip Latency | `0.469 ms` p50 / `0.896 ms` p95 (100 samples) | Verified |
+| **DEVICE-TESTED** | Real Braille Display Validation | **NOT PERFORMED (DEVICE NOT AVAILABLE)** | **BLOCKED** |
+| **USER-VALIDATED** | Real Blind / Low-Vision User Pilot Studies | **NOT PERFORMED (0 participants recruited)** | **UNVALIDATED** |
+
+---
+
+## 5. Installation & Checksum Verification
+
+### Desktop Release Candidate (`v1.0.0-rc`, Windows x64)
+
+1. Obtain `dist/isvision-desktop-1.0.0-windows-x64.exe` from the release artifacts.
+2. Verify the SHA-256 checksum against [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt):
    ```powershell
-   Get-FileHash isvision-desktop-0.11.0-windows-x64.exe -Algorithm SHA256
-   # Compare against dist/SHA256SUMS.txt
+   Get-FileHash dist\isvision-desktop-1.0.0-windows-x64.exe -Algorithm SHA256
    ```
-3. Run the executable. No Python installation or separate background server is required.
+   Expected SHA-256:
+   ```text
+   1f290c233fa047892a66bbf3a78cd64c7c5681bce68c92309b8b1b0f412e240b
+   ```
+3. Launch the executable directly. All offline runtime assets (`/tables/`, `/ocr/`, `/pdf/`) are embedded; no Python runtime or separate server is required for core reading, OCR, or braille translation.
+
+> **Unsigned Binary Notice**: `isvision-desktop-1.0.0-windows-x64.exe` is an unsigned pre-release binary. Always verify the SHA-256 digest before execution.
 
 ### Web PWA
-Visit the deployed HTTPS origin on Chrome, Edge, or Safari, and select **Install isVision** from the browser menu.
 
-## 10. Validated Hardware & User Validation
+Serve `pwa/dist` over HTTPS (or run `npm run dev` in `pwa/` for local development) in Chrome, Edge, or Safari, and choose **Install isVision** when prompted.
 
-- **Physical Refreshable Braille Displays**: **No physical braille display has yet completed validation.** Hardware validation protocol, deterministic test fixtures (`tests/hardware-validation/`), and BRLTTY software relay are established; physical hardware pilot is pending real device access. See [`docs/validated-hardware.md`](docs/validated-hardware.md) and [`docs/pilot-validation-runbook.md`](docs/pilot-validation-runbook.md).
-- **Simulation Mode / Mock Adapter**: **Validated** (100% automated software test coverage, virtual 40/80-cell display simulation).
-- **Formal User Validation**: **Formal user validation is ongoing.** Usability protocol and internal smoke testing completed; multi-user pilot cohort pending private pilot rollout. See [`docs/user-validation/summary.md`](docs/user-validation/summary.md) and [`docs/pilot-validation-runbook.md`](docs/pilot-validation-runbook.md).
+---
 
-## 11. Known Limitations
+## 6. Documentation Index
 
-Detailed operating boundaries are published in [`docs/limitations.md`](docs/limitations.md):
-- **AI Vision Uncertainty**: Cloud AI descriptions are probabilistic hints and must never be used for primary physical navigation or safety hazard detection.
-- **Math Braille**: Advanced multiline matrices and nested integrals are experimental.
-- **Unsigned Binaries**: Release candidate executables are currently unsigned; checksum verification is provided.
+- Accessibility Commitment, Shortcuts & Screen Reader Guarantees: [`ACCESSIBILITY.md`](ACCESSIBILITY.md)
+- Open-Source Plugin SDK Guide (`sdkVersion: "1.0.0"`): [`docs/sdk-plugin-guide.md`](docs/sdk-plugin-guide.md)
+- Hardware & Pilot Validation Runbook: [`docs/pilot-validation-runbook.md`](docs/pilot-validation-runbook.md)
+- `v1.0.0-rc` Full Release Evidence Report: [`docs/release-evidence-v1.0.0.md`](docs/release-evidence-v1.0.0.md)
+- Project Roadmap & Milestone Ledger: [`ROADMAP.md`](ROADMAP.md)
+- Known Limitations & Safety Boundaries: [`docs/limitations.md`](docs/limitations.md)
+- Security & Threat Model: [`SECURITY.md`](SECURITY.md), [`docs/bridge-threat-model.md`](docs/bridge-threat-model.md), [`docs/desktop-threat-model.md`](docs/desktop-threat-model.md)
 
-## 12. Development
+---
+
+## 7. Honest Hardware & Validation Status
+
+- **Physical Refreshable Braille Displays (`DEVICE-TESTED`)**: **BLOCKED — NOT PERFORMED (DEVICE NOT AVAILABLE)**. Bidirectional input and tactile frame dispatch are verified against `MockAdapter` and the Hardware Emulator; physical USB/Bluetooth braille hardware validation awaits device access.
+- **Blind & Low-Vision User Studies (`USER-VALIDATED`)**: **UNVALIDATED — NOT PERFORMED (0 participants recruited)**. A 15-task evaluation protocol and consent/logging templates are staged in [`docs/pilot-validation-runbook.md`](docs/pilot-validation-runbook.md).
+
+---
+
+## 8. Local Development & Verification Commands
 
 ### Prerequisites
-- Node.js 20+
-- Rust 1.77+ with MSVC C++ Build Tools (for desktop shell compilation)
-- Python 3.10+ (for backend companion development)
 
-### Running the Frontend
-```bash
+- Node.js 20+
+- Python 3.10+
+- Rust 1.77+ with Visual Studio C++ Build Tools (for Windows Tauri shell builds)
+
+### Frontend (`pwa/`)
+
+```powershell
 cd pwa
 npm install
-npm test          # Run Vitest suite (463 tests)
-npm run test:a11y # Run Playwright accessibility tests (121 tests)
-npm run dev       # Start local Vite dev server
+npm run build
+node node_modules\vitest\vitest.mjs run --pool=forks --poolOptions.forks.maxForks=2
+node node_modules\@playwright\test\cli.js test --workers=2
 ```
 
-### Compiling Desktop Shell
-```bash
-cd pwa && npm run build
-cd ../pwa/src-tauri
-cargo build --release --features custom-protocol
-```
+### Backend & Release Preflight (Repo Root)
 
-### Running Backend Tests
-```bash
+```powershell
+python scripts/verify_release_preflight.py
 python -m unittest discover -s tests
 ```
 
-## 13. Contributing
+### Desktop Shell (`pwa/src-tauri`)
 
-We welcome contributions adhering to the Production Engineering Master Instructions:
-- Preserving automated axe-core checks with zero detected violations in tested views.
-- Maintaining the least-privilege IPC security model.
-- Strictly adhering to honest hardware claims (zero fabricated physical testing).
+```powershell
+cmd.exe /c '"C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat" && cargo test --manifest-path pwa\src-tauri\Cargo.toml --offline -j 1'
+cmd.exe /c '"C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat" && cargo build --manifest-path pwa\src-tauri\Cargo.toml --release --features custom-protocol --offline -j 1'
+```
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md) for details.
+---
+
+## 9. Contributing
+
+Contributions must preserve automated axe-core compliance (`0` violations across tested views), least-privilege Tauri IPC (`["core:default"]`), strict offline/loopback privacy boundaries, and honest hardware/user validation reporting. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).

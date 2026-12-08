@@ -90,6 +90,8 @@ export interface AccessibleDocumentMetadata {
   sourceType: "reader" | "vision" | "clipboard" | "file" | "manual" | "bridge";
   pdfStructure?: "tagged" | "untagged" | "scanned";
   pageCount?: number;
+  parserPluginId?: string;
+  parserPluginName?: string;
 }
 
 export interface AccessibleDocument {

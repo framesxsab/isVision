@@ -139,7 +139,7 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
 
       earcons.boundaryEnter();
       if (hapticEnabled) {
-        hapticEngine.vibrate([25]);
+        hapticEngine.vibrateBoundary();
       }
       if (spatialAudioEnabled) {
         const centerX = (line.x0 + line.x1) / 2;
@@ -159,7 +159,7 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
     setActiveIndex(null);
     earcons.boundaryLeave();
     if (hapticEnabled) {
-      hapticEngine.vibrate([12]);
+      hapticEngine.vibrateMove();
     }
     const msg = "Blank document area";
     setStatusText(msg);
