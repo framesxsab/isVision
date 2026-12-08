@@ -135,6 +135,32 @@ class TestReleasePreflight(unittest.TestCase):
             self.assertIn("eng.traineddata.gz", groups["ocr"].missing_files)
 
     def test_repository_preflight_read_only(self) -> None:
+        dist_dir = REPO_ROOT / "dist"
+        sums_path = dist_dir / "SHA256SUMS.txt"
+        public_dir = REPO_ROOT / "pwa" / "public"
+
+        missing_staged_binary = False
+        if sums_path.is_file():
+            entries = preflight.parse_sha256sums(sums_path)
+            valid_names = [
+                name for expected, name, err in entries
+                if err is None and expected is not None
+            ]
+            if valid_names and not any(err is not None for _, _, err in entries):
+                missing_staged_binary = any(
+                    not (dist_dir / name).is_file() for name in valid_names
+                )
+
+        missing_prebuilt_dirs = any(
+            not (public_dir / group).is_dir()
+            for group in preflight.REQUIRED_OFFLINE_ASSETS
+        )
+
+        if missing_staged_binary or missing_prebuilt_dirs:
+            self.skipTest(
+                "Staged release binary or prebuilt offline assets not present in clean CI checkout"
+            )
+
         report = preflight.run_preflight(REPO_ROOT)
         self.assertTrue(report.ok, msg=preflight.format_report(report))
         statuses = {a.filename: a.status for a in report.artifacts}

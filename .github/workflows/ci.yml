@@ -16,7 +16,7 @@ permissions:
 jobs:
   pwa:
     name: PWA — typecheck, tests, build (with env-leak guard)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: pwa
@@ -50,7 +50,7 @@ jobs:
 
   a11y:
     name: PWA — accessibility regression (axe-core via Playwright)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: pwa
     defaults:
       run:
@@ -72,11 +72,14 @@ jobs:
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('pwa/package-lock.json') }}
+          key: ubuntu-24.04-playwright-${{ hashFiles('pwa/package-lock.json') }}
+
+      - name: Install Playwright system dependencies
+        run: npx playwright install-deps chromium
 
       - name: Install Playwright Chromium
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Build (preview server reads dist/)
         run: npm run build
@@ -95,13 +98,16 @@ jobs:
 
   bridge:
     name: OS bridge — protocol, braille, tactile_serve (Python)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Install Python bridge dependencies
+        run: python -m pip install --upgrade pip && pip install -r tools/bridge/requirements.txt
 
       - name: Run Python test suite
         run: python -m unittest discover -s tests
