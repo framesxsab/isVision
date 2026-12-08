@@ -1,3 +1,4 @@
+pub mod os_inspector;
 pub mod shortcuts;
 pub mod supervisor;
 
@@ -5,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use tauri::State;
 
+use crate::os_inspector::{OsInspectorManager, OsInspectorStatus};
 use crate::shortcuts::GlobalShortcutStatusReport;
 use crate::supervisor::{
     DesktopRuntimeSupervisor, DeviceStatusReport, RuntimeDiagnostics,
@@ -117,9 +119,31 @@ fn get_shortcut_status(
     Ok(guard.clone())
 }
 
+#[tauri::command]
+fn start_os_inspector(
+    os_inspector: State<'_, Arc<OsInspectorManager>>,
+) -> Result<OsInspectorStatus, String> {
+    os_inspector.start()
+}
+
+#[tauri::command]
+fn stop_os_inspector(
+    os_inspector: State<'_, Arc<OsInspectorManager>>,
+) -> Result<OsInspectorStatus, String> {
+    Ok(os_inspector.stop())
+}
+
+#[tauri::command]
+fn get_os_inspector_status(
+    os_inspector: State<'_, Arc<OsInspectorManager>>,
+) -> Result<OsInspectorStatus, String> {
+    Ok(os_inspector.status())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let supervisor = DesktopRuntimeSupervisor::new();
+    let os_inspector = Arc::new(OsInspectorManager::new());
     let shortcut_status = Arc::new(Mutex::new(GlobalShortcutStatusReport::default()));
 
     // Start supervisor in background on launch
@@ -131,11 +155,14 @@ pub fn run() {
     });
 
     let supervisor_for_setup = Arc::clone(&supervisor);
+    let os_inspector_for_setup = Arc::clone(&os_inspector);
     let shortcut_status_for_setup = Arc::clone(&shortcut_status);
     let supervisor_for_shutdown = Arc::clone(&supervisor);
+    let os_inspector_for_shutdown = Arc::clone(&os_inspector);
 
     tauri::Builder::default()
         .manage(supervisor)
+        .manage(os_inspector)
         .manage(shortcut_status)
         .invoke_handler(tauri::generate_handler![
             isvision_bridge_connect,
@@ -152,12 +179,19 @@ pub fn run() {
             get_device_status,
             read_clipboard_text,
             get_shortcut_status,
+            start_os_inspector,
+            stop_os_inspector,
+            get_os_inspector_status,
         ])
         .setup(move |app| {
             supervisor_for_setup.set_app_handle(app.handle().clone());
+            os_inspector_for_setup.set_app_handle(app.handle().clone());
             #[cfg(desktop)]
             {
-                let report = shortcuts::register_desktop_shortcuts(app.handle());
+                let report = shortcuts::register_desktop_shortcuts(
+                    app.handle(),
+                    Arc::clone(&os_inspector_for_setup),
+                );
                 if let Ok(mut guard) = shortcut_status_for_setup.lock() {
                     *guard = report;
                 }
@@ -175,6 +209,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(move |_app_handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
+                os_inspector_for_shutdown.shutdown();
                 supervisor_for_shutdown.shutdown();
             }
         });

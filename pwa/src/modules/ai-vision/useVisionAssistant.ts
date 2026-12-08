@@ -19,7 +19,18 @@ import {
   type VisionSourceLabel,
   type VisionTriage,
 } from "@/core/ai/visionProvider";
-import { terminateOfflineOcrWorker } from "@/core/ai/offlineOcrProvider";
+import {
+  terminateOfflineOcrWorker,
+  type OcrImageDimensions,
+  type OcrLineBox,
+  type OcrNormalizedBox,
+} from "@/core/ai/offlineOcrProvider";
+import {
+  buildFallbackSpatialLines,
+  useOcrLayoutStore,
+  type CapturedOcrLayout,
+} from "@/core/document/ocrLayoutSession";
+import { KIOSK_WIPE_EVENT } from "@/core/privacy/kioskSession";
 import {
   analyzeFrame,
   MAX_ANALYSIS_WIDTH,
@@ -79,6 +90,8 @@ export function useVisionAssistant() {
   const [framingStatus, setFramingStatus] = useState<FrameAnalysisResult | null>(null);
   const [autoCaptureEnabled, setAutoCaptureEnabled] = useState(false);
   const [resultProviderLabel, setResultProviderLabel] = useState<VisionSourceLabel | null>(null);
+  const [ocrLayout, setOcrLayout] = useState<CapturedOcrLayout | null>(null);
+  const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
 
   const announce = useAnnounce();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -89,6 +102,9 @@ export function useVisionAssistant() {
   const offlineOcrOnly = useSettingsStore((s) => s.offlineOcrOnly);
   const offlineOcrOnlyRef = useRef(offlineOcrOnly);
   offlineOcrOnlyRef.current = offlineOcrOnly;
+  const kioskMode = useSettingsStore((s) => s.kioskMode);
+  const kioskModeRef = useRef(kioskMode);
+  kioskModeRef.current = kioskMode;
 
   const autoCaptureRef = useRef(autoCaptureEnabled);
   autoCaptureRef.current = autoCaptureEnabled;
@@ -231,6 +247,10 @@ export function useVisionAssistant() {
       visionDurationMs,
       captureStartMs,
       abortSignal,
+      ocrConfidence: resultOcrConfidence,
+      ocrLines,
+      ocrWords,
+      imageDimensions,
     }: {
       rawDescription: string;
       activeMode: VisionMode;
@@ -241,10 +261,32 @@ export function useVisionAssistant() {
       visionDurationMs: number;
       captureStartMs: number;
       abortSignal: AbortSignal;
+      ocrConfidence?: number;
+      ocrLines?: OcrLineBox[];
+      ocrWords?: OcrNormalizedBox[];
+      imageDimensions?: OcrImageDimensions | null;
     }) => {
       setDescription(rawDescription);
       setResultProviderLabel(providerLabel);
+      setOcrConfidence(typeof resultOcrConfidence === "number" ? resultOcrConfidence : null);
       setError(null);
+
+      const spatialLines =
+        ocrLines && ocrLines.length > 0
+          ? ocrLines
+          : buildFallbackSpatialLines(rawDescription);
+      const capturedLayout: CapturedOcrLayout = {
+        id: `ocr-${Date.now().toString(36)}`,
+        title: `AI Vision (${VISION_MODES[activeMode]?.label ?? activeMode})`,
+        text: rawDescription,
+        confidence: typeof resultOcrConfidence === "number" ? resultOcrConfidence : 85,
+        lines: spatialLines,
+        words: ocrWords ?? [],
+        imageDimensions: imageDimensions ?? null,
+        capturedAt: Date.now(),
+      };
+      setOcrLayout(capturedLayout);
+      useOcrLayoutStore.getState().setActiveLayout(capturedLayout);
 
       const triageStart = performance.now();
       const triageResult = await triageVisualScene(
@@ -271,9 +313,8 @@ export function useVisionAssistant() {
         timestamp: Date.now(),
         providerLabel,
       };
-      setHistory((prev) =>
-        [entry, ...prev].slice(0, retainHistoryRef.current ? 10 : 1)
-      );
+      const maxHistory = retainHistoryRef.current && !kioskModeRef.current ? 10 : 1;
+      setHistory((prev) => [entry, ...prev].slice(0, maxHistory));
 
       // Tactile recommendation hint (Section 16: purely advisory)
       if (triageResult.tactileBenefit >= 0.7 || activeMode === "explain_layout") {
@@ -408,6 +449,10 @@ export function useVisionAssistant() {
           visionDurationMs,
           captureStartMs,
           abortSignal: abort.signal,
+          ocrConfidence: result.ocrConfidence,
+          ocrLines: result.ocrLines,
+          ocrWords: result.ocrWords,
+          imageDimensions: result.imageDimensions,
         });
       } catch (err) {
         if (abort.signal.aborted) return;
@@ -490,6 +535,10 @@ export function useVisionAssistant() {
           visionDurationMs,
           captureStartMs,
           abortSignal: abort.signal,
+          ocrConfidence: result.ocrConfidence,
+          ocrLines: result.ocrLines,
+          ocrWords: result.ocrWords,
+          imageDimensions: result.imageDimensions,
         });
       } catch (err) {
         if (abort.signal.aborted) return;
@@ -537,11 +586,30 @@ export function useVisionAssistant() {
     setTriage(null);
     setResultProviderLabel(null);
     setTactileRecommendation(null);
+    setOcrLayout(null);
+    setOcrConfidence(null);
+    useOcrLayoutStore.getState().clearLayout();
     setHistory([]);
     setError(null);
     announce("Vision history cleared");
     speechEngine.interrupt("Vision history cleared.");
   }, [announce]);
+
+  useEffect(() => {
+    function handleWipe() {
+      setDescription("");
+      setDocument(null);
+      setTriage(null);
+      setResultProviderLabel(null);
+      setTactileRecommendation(null);
+      setOcrLayout(null);
+      setOcrConfidence(null);
+      setHistory([]);
+      setError(null);
+    }
+    window.addEventListener(KIOSK_WIPE_EVENT, handleWipe);
+    return () => window.removeEventListener(KIOSK_WIPE_EVENT, handleWipe);
+  }, []);
 
   // Real-time framing guidance loop (~2.5 FPS) while camera preview is active.
   useEffect(() => {
@@ -624,6 +692,8 @@ export function useVisionAssistant() {
     document,
     triage,
     resultProviderLabel,
+    ocrLayout,
+    ocrConfidence,
     tactileRecommendation,
     framingStatus,
     autoCaptureEnabled,

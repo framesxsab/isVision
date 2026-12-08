@@ -4,7 +4,7 @@
  * upload alternative, history, and structured Reader/Tactile handoff.
  */
 
-import { useRef, useEffect, useCallback } from "react";
+import { useRef, useEffect, useCallback, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useVisionAssistant } from "./useVisionAssistant";
 import {
@@ -14,6 +14,8 @@ import {
 import { Button } from "@/components/Button";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { Skeleton } from "@/components/Skeleton";
+import { HighStakesSummaryPanel } from "@/components/HighStakesSummaryPanel";
+import { OcrDocumentSurface } from "@/modules/touch-explorer/OcrDocumentSurface";
 import { IconUpload, IconRefresh, IconCaptureCircle } from "@/components/Icons";
 import { PageShell } from "@/components/PageShell";
 import { speechEngine } from "@/core/audio/SpeechEngine";
@@ -26,6 +28,22 @@ import {
   type VoiceAction,
 } from "@/modules/voice-nav/voiceActions";
 import { createDocumentFromVision } from "../../core/document/AccessibleDocument";
+import {
+  extractHighStakesSummary,
+  prependKeyHighlightsToDocument,
+} from "@/core/document/structuredExtractors";
+import {
+  detectCodesOpportunistically,
+  extractCodesFromText,
+  matchCapturedItem,
+  type VaultItemCategory,
+  type VaultItemMatch,
+} from "@/core/vault/itemMatcher";
+import {
+  listKnownItems,
+  saveKnownItem,
+  VAULT_UPDATED_EVENT,
+} from "@/core/vault/personalVaultStore";
 
 // Recognize camera-permission errors by their user-facing text.
 // useVisionAssistant emits explainCameraError() strings; keep this in sync.
@@ -55,6 +73,8 @@ export default function VisionAssistantPage() {
     document: visionDoc,
     triage,
     resultProviderLabel,
+    ocrLayout,
+    ocrConfidence,
     tactileRecommendation,
     framingStatus,
     autoCaptureEnabled,
@@ -69,6 +89,121 @@ export default function VisionAssistantPage() {
     repeatDescription,
     clearHistory,
   } = useVisionAssistant();
+
+  const [exploreLayoutOpen, setExploreLayoutOpen] = useState(false);
+  const [clinicalSummaryOpen, setClinicalSummaryOpen] = useState(false);
+  const [vaultMatch, setVaultMatch] = useState<VaultItemMatch | null>(null);
+  const [detectedVaultCodes, setDetectedVaultCodes] = useState<string[]>([]);
+  const [saveVaultOpen, setSaveVaultOpen] = useState(false);
+  const [vaultLabelInput, setVaultLabelInput] = useState("");
+  const [vaultNoteInput, setVaultNoteInput] = useState("");
+  const [vaultCategoryInput, setVaultCategoryInput] =
+    useState<VaultItemCategory>("personal");
+  const [vaultCodesInput, setVaultCodesInput] = useState("");
+  const [vaultSaveFeedback, setVaultSaveFeedback] = useState<string | null>(null);
+  const lastAnnouncedMatchIdRef = useRef<string | null>(null);
+
+  const highStakesExtraction = useMemo(
+    () =>
+      extractHighStakesSummary(description, {
+        ocrConfidence: ocrConfidence ?? undefined,
+      }),
+    [description, ocrConfidence]
+  );
+
+  useEffect(() => {
+    setExploreLayoutOpen(false);
+    setClinicalSummaryOpen(highStakesExtraction.kind !== "none");
+    setSaveVaultOpen(false);
+    setVaultSaveFeedback(null);
+  }, [description, highStakesExtraction.kind]);
+
+  const evaluateVaultMatch = useCallback(async () => {
+    if (!description.trim()) {
+      setVaultMatch(null);
+      setDetectedVaultCodes([]);
+      lastAnnouncedMatchIdRef.current = null;
+      return;
+    }
+
+    const [savedItems, barcodeCodes] = await Promise.all([
+      listKnownItems().catch(() => []),
+      detectCodesOpportunistically(videoRef.current),
+    ]);
+    const extracted = extractCodesFromText(description);
+    const mergedCodes = Array.from(new Set([...barcodeCodes, ...extracted]));
+    setDetectedVaultCodes(mergedCodes);
+
+    const match = matchCapturedItem(description, mergedCodes, savedItems);
+    setVaultMatch(match);
+
+    if (match && lastAnnouncedMatchIdRef.current !== `${match.item.id}:${description.slice(0, 32)}`) {
+      lastAnnouncedMatchIdRef.current = `${match.item.id}:${description.slice(0, 32)}`;
+      const notePart = match.item.spokenNote ? ` ${match.item.spokenNote}` : "";
+      announce(`Matched saved item: ${match.item.label}.${notePart}`, "polite");
+    }
+  }, [description, announce]);
+
+  useEffect(() => {
+    void evaluateVaultMatch();
+    const handleVaultUpdate = () => {
+      void evaluateVaultMatch();
+    };
+    window.addEventListener(VAULT_UPDATED_EVENT, handleVaultUpdate);
+    return () => window.removeEventListener(VAULT_UPDATED_EVENT, handleVaultUpdate);
+  }, [evaluateVaultMatch]);
+
+  const openSaveToVaultForm = useCallback(() => {
+    const firstLine =
+      description
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find(Boolean) ?? "Scanned Item";
+    setVaultLabelInput(firstLine.slice(0, 48));
+    setVaultNoteInput(
+      highStakesExtraction.kind === "medication" &&
+        highStakesExtraction.summaryLines[0]
+        ? highStakesExtraction.summaryLines[0]
+        : ""
+    );
+    setVaultCategoryInput(
+      highStakesExtraction.kind === "medication" ? "medication" : "document"
+    );
+    setVaultCodesInput(detectedVaultCodes.join(", "));
+    setVaultSaveFeedback(null);
+    setSaveVaultOpen((open) => !open);
+  }, [description, highStakesExtraction, detectedVaultCodes]);
+
+  const handleQuickSaveToVault = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!vaultLabelInput.trim()) return;
+      const codes = vaultCodesInput
+        .split(/[\s,;]+/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const saved = await saveKnownItem({
+        label: vaultLabelInput,
+        spokenNote: vaultNoteInput,
+        category: vaultCategoryInput,
+        codes,
+        ocrSampleText: description,
+      });
+      setSaveVaultOpen(false);
+      setVaultSaveFeedback(`Saved "${saved.label}" to Personal Item Vault.`);
+      announce(`Saved ${saved.label} to your Personal Item Vault.`, "polite");
+      await evaluateVaultMatch();
+    },
+    [
+      vaultLabelInput,
+      vaultNoteInput,
+      vaultCategoryInput,
+      vaultCodesInput,
+      description,
+      announce,
+      evaluateVaultMatch,
+    ]
+  );
 
   useEffect(() => {
     if (videoRef.current) {
@@ -177,7 +312,7 @@ export default function VisionAssistantPage() {
   const sendToReader = useCallback(() => {
     if (!description) return;
     stopCamera();
-    const doc =
+    const baseDoc =
       visionDoc ??
       createDocumentFromVision(description, {
         triage: triage ?? undefined,
@@ -185,6 +320,10 @@ export default function VisionAssistantPage() {
         source: "camera",
         title: `AI Vision (${VISION_MODES[mode]?.label ?? mode})`,
       });
+    const doc =
+      highStakesExtraction.kind !== "none"
+        ? prependKeyHighlightsToDocument(baseDoc, highStakesExtraction)
+        : baseDoc;
     speechEngine.interrupt("Sending to Reader.");
     navigate("/reader", {
       state: {
@@ -196,7 +335,7 @@ export default function VisionAssistantPage() {
         },
       },
     });
-  }, [description, visionDoc, triage, mode, navigate, stopCamera]);
+  }, [description, visionDoc, triage, mode, highStakesExtraction, navigate, stopCamera]);
 
   const sendToTactile = useCallback(() => {
     if (!description) return;
@@ -469,8 +608,50 @@ export default function VisionAssistantPage() {
       )}
 
       {description && (
-        <div className="bg-surface-1 border-t border-surface-border px-4 py-4 max-h-64 overflow-y-auto">
+        <div
+          className={`bg-surface-1 border-t border-surface-border px-4 py-4 overflow-y-auto ${
+            exploreLayoutOpen || clinicalSummaryOpen || saveVaultOpen
+              ? "max-h-[38rem]"
+              : "max-h-72"
+          }`}
+        >
           <div className="max-w-lg mx-auto">
+            <h2 className="sr-only">Recognized Description and Actions</h2>
+            {vaultMatch && (
+              <div
+                data-testid="vision-vault-match-banner"
+                role="status"
+                aria-live="off"
+                className="p-3 mb-3 rounded-xl border border-emerald-400/50 bg-emerald-950/35 text-emerald-100 space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-emerald-50">
+                    Matched Saved Item: {vaultMatch.item.label}
+                  </p>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-900/70 text-emerald-200 border border-emerald-500/30">
+                    {vaultMatch.matchReason === "code"
+                      ? `Code Match (${vaultMatch.matchedCode ?? "exact"})`
+                      : `Text Match (${Math.round(vaultMatch.confidence * 100)}%)`}
+                  </span>
+                </div>
+                {vaultMatch.item.spokenNote && (
+                  <p className="text-xs text-emerald-100 leading-relaxed">
+                    Your note: {vaultMatch.item.spokenNote}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopCamera();
+                    navigate("/vault");
+                  }}
+                  className="text-xs font-medium text-emerald-200 underline hover:text-white"
+                >
+                  Manage in Personal Vault
+                </button>
+              </div>
+            )}
+
             {/* Grounded Warning Alert (Section 11) */}
             {triage?.hasGroundedWarning && triage.groundedWarningText && (
               <div
@@ -534,7 +715,7 @@ export default function VisionAssistantPage() {
               </Button>
             </div>
 
-            {/* Handoff row — Copy / Send to Reader / Send to Tactile / Clear */}
+            {/* Handoff row — Copy / Explore Layout / Send to Reader / Send to Tactile / Clear */}
             <div
               className="flex flex-wrap gap-2"
               role="group"
@@ -546,6 +727,21 @@ export default function VisionAssistantPage() {
               >
                 Copy
               </button>
+              {ocrLayout && ocrLayout.lines.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setExploreLayoutOpen((open) => !open)}
+                  aria-expanded={exploreLayoutOpen}
+                  data-testid="vision-explore-layout-btn"
+                  className={`min-h-touch px-3 py-2 rounded-lg text-sm font-medium border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors ${
+                    exploreLayoutOpen
+                      ? "bg-primary-800 border-primary-400 text-white"
+                      : "bg-surface-2 hover:bg-surface-3 text-stone-100 border-surface-border"
+                  }`}
+                >
+                  Explore Layout
+                </button>
+              )}
               <button
                 onClick={sendToReader}
                 className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
@@ -559,6 +755,26 @@ export default function VisionAssistantPage() {
                 Send to Tactile
               </button>
               <button
+                type="button"
+                onClick={openSaveToVaultForm}
+                aria-expanded={saveVaultOpen}
+                data-testid="vision-save-to-vault-btn"
+                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-primary-800 hover:bg-primary-700 text-white border border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+              >
+                Save to My Item Vault
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  navigate("/vault");
+                }}
+                data-testid="vision-open-vault-link"
+                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+              >
+                Personal Vault
+              </button>
+              <button
                 onClick={clearHistory}
                 className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/30 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ml-auto transition-colors"
                 aria-label="Clear vision history"
@@ -566,6 +782,135 @@ export default function VisionAssistantPage() {
                 Clear
               </button>
             </div>
+
+            {vaultSaveFeedback && (
+              <p
+                role="status"
+                aria-live="off"
+                data-testid="vision-vault-save-feedback"
+                className="mt-2.5 text-xs text-emerald-300 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/25"
+              >
+                {vaultSaveFeedback}
+              </p>
+            )}
+
+            {saveVaultOpen && (
+              <form
+                onSubmit={(e) => void handleQuickSaveToVault(e)}
+                data-testid="vision-quick-save-vault"
+                className="mt-3 p-3.5 rounded-xl bg-surface-2/80 border border-surface-border space-y-2.5"
+              >
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-200">
+                  Save Personal Item Tag (On-Device Only)
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="vision-vault-label" className="block text-xs text-stone-300 mb-1">
+                      Label *
+                    </label>
+                    <input
+                      id="vision-vault-label"
+                      type="text"
+                      value={vaultLabelInput}
+                      onChange={(e) => setVaultLabelInput(e.target.value)}
+                      data-testid="vision-vault-label-input"
+                      className="w-full min-h-touch rounded-lg bg-surface-1 border border-surface-border px-2.5 py-1.5 text-sm text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-400"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="vision-vault-category" className="block text-xs text-stone-300 mb-1">
+                      Category
+                    </label>
+                    <select
+                      id="vision-vault-category"
+                      value={vaultCategoryInput}
+                      onChange={(e) =>
+                        setVaultCategoryInput(e.target.value as VaultItemCategory)
+                      }
+                      className="w-full min-h-touch rounded-lg bg-surface-1 border border-surface-border px-2.5 py-1.5 text-sm text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-400"
+                    >
+                      <option value="medication">Medication</option>
+                      <option value="document">Document</option>
+                      <option value="household">Household</option>
+                      <option value="personal">Personal</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="vision-vault-note" className="block text-xs text-stone-300 mb-1">
+                    Personal Spoken Note
+                  </label>
+                  <input
+                    id="vision-vault-note"
+                    type="text"
+                    value={vaultNoteInput}
+                    onChange={(e) => setVaultNoteInput(e.target.value)}
+                    placeholder="e.g. Take 1 tablet after dinner"
+                    data-testid="vision-vault-note-input"
+                    className="w-full min-h-touch rounded-lg bg-surface-1 border border-surface-border px-2.5 py-1.5 text-sm text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-400"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vision-vault-codes" className="block text-xs text-stone-300 mb-1">
+                    Detected / Extra Codes
+                  </label>
+                  <input
+                    id="vision-vault-codes"
+                    type="text"
+                    value={vaultCodesInput}
+                    onChange={(e) => setVaultCodesInput(e.target.value)}
+                    placeholder="e.g. RX482910"
+                    className="w-full min-h-touch rounded-lg bg-surface-1 border border-surface-border px-2.5 py-1.5 text-sm text-stone-100 focus:outline-none focus:ring-2 focus:ring-primary-400"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    data-testid="vision-vault-confirm-save"
+                    className="min-h-touch px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white"
+                  >
+                    Confirm Save
+                  </button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setSaveVaultOpen(false)}
+                    className="text-xs"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {exploreLayoutOpen && ocrLayout && (
+              <div className="mt-4 pt-3 border-t border-surface-border space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-300">
+                    Explore Layout by Touch / Pointer
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCamera();
+                      navigate("/touch-explorer?mode=document");
+                    }}
+                    data-testid="vision-open-touch-explorer-btn"
+                    className="text-xs font-medium text-primary-300 underline hover:text-primary-200 min-h-touch px-2"
+                  >
+                    Open full screen in Touch Explorer
+                  </button>
+                </div>
+                <OcrDocumentSurface layout={ocrLayout} compact />
+              </div>
+            )}
+
+            <HighStakesSummaryPanel
+              extraction={highStakesExtraction}
+              title={VISION_MODES[mode]?.label ?? "Vision Capture"}
+              isOpen={clinicalSummaryOpen}
+              onToggle={() => setClinicalSummaryOpen((open) => !open)}
+            />
           </div>
         </div>
       )}

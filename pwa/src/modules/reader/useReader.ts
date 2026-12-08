@@ -31,6 +31,7 @@ import {
 import { recordReaderTelemetry } from "./readerTelemetry";
 import { bridgeClient } from "@/core/bridge/bridgeClient";
 import { useBridgeStore } from "@/core/bridge/bridgeStore";
+import { useSettingsStore } from "@/core/store/settingsStore";
 import { applyBrailleInputEvent } from "./brailleInputController";
 import {
   canZoomIn as canMathAstZoomIn,
@@ -86,6 +87,7 @@ function readSavedPosition(url: string): SavedReaderPosition | null {
 }
 
 function writeSavedPosition(url: string, pos: SavedReaderPosition) {
+  if (useSettingsStore.getState().kioskMode) return;
   try {
     sessionStorage.setItem(POSITION_KEY_PREFIX + url, JSON.stringify(pos));
   } catch {
@@ -1389,6 +1391,21 @@ export function useReader() {
     announceMathStep(ast, res.path, res.node);
   }, [announce, announceMathStep, getLiveMathAst]);
 
+  const clearDocument = useCallback(() => {
+    readingRef.current = false;
+    speechEngine.stop();
+    docRef.current = null;
+    blockIndexRef.current = 0;
+    lineIndexRef.current = 0;
+    rowIndexRef.current = 0;
+    colIndexRef.current = 0;
+    mathPathRef.current = [];
+    sentenceModeRef.current = false;
+    sentenceIndexRef.current = 0;
+    currentUrlRef.current = "";
+    setState(initialState);
+  }, []);
+
   return {
     ...state,
     currentSentences,
@@ -1401,6 +1418,7 @@ export function useReader() {
     loadUrl,
     loadContent,
     loadDocument,
+    clearDocument,
     play,
     pause,
     togglePlayPause,

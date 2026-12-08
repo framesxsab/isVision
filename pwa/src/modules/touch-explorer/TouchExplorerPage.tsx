@@ -8,10 +8,12 @@
  */
 
 import { useRef, useState, useEffect, useCallback, type KeyboardEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTouchExplorer } from "./useTouchExplorer";
 import type { TouchExplorerState } from "./useTouchExplorer";
 import { TouchSurface } from "./TouchSurface";
+import { OcrDocumentSurface } from "./OcrDocumentSurface";
+import { OsInspectorPanel } from "./OsInspectorPanel";
 import { ElementHighlight } from "./ElementHighlight";
 import { RegionLegend } from "./RegionLegend";
 import { CalibrationPanel } from "./CalibrationPanel";
@@ -19,9 +21,15 @@ import { TutorialPanel } from "./TutorialPanel";
 import { HapticIntensityControl } from "./HapticIntensityControl";
 import { PerfOverlay } from "./PerfOverlay";
 import { PageShell, sectionCard } from "@/components/PageShell";
+import { Button } from "@/components/Button";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { describeElement } from "@/core/utils/elementDescriber";
+import {
+  SAMPLE_PRESCRIPTION_OCR_LAYOUT,
+  useOcrLayoutStore,
+} from "@/core/document/ocrLayoutSession";
+import { KIOSK_WIPE_EVENT } from "@/core/privacy/kioskSession";
 
 /** How far each arrow-key press moves the virtual exploration cursor */
 const CURSOR_STEP_PX = 48;
@@ -39,6 +47,41 @@ export default function TouchExplorerPage() {
   const [perfVisible, setPerfVisible] = useState(false);
   const announce = useAnnounce();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const activeLayout = useOcrLayoutStore((s) => s.activeLayout);
+  const setActiveLayout = useOcrLayoutStore((s) => s.setActiveLayout);
+  const clearLayout = useOcrLayoutStore((s) => s.clearLayout);
+
+  const searchParams = new URLSearchParams(location.search);
+  const modeParam = searchParams.get("mode");
+  const wantsDocumentMode = modeParam === "document";
+  const wantsOsMode = modeParam === "os";
+  const [explorerMode, setExplorerMode] = useState<"sandbox" | "document" | "os">(
+    wantsDocumentMode || activeLayout
+      ? "document"
+      : wantsOsMode
+        ? "os"
+        : "sandbox"
+  );
+
+  useEffect(() => {
+    if (wantsDocumentMode || activeLayout) {
+      setExplorerMode("document");
+    } else if (wantsOsMode) {
+      setExplorerMode("os");
+    }
+  }, [wantsDocumentMode, wantsOsMode, activeLayout]);
+
+  useEffect(() => {
+    function handleWipe() {
+      setHighlightElement(null);
+      setLastDescription("");
+      setExplorerMode("sandbox");
+    }
+    window.addEventListener(KIOSK_WIPE_EVENT, handleWipe);
+    return () => window.removeEventListener(KIOSK_WIPE_EVENT, handleWipe);
+  }, []);
 
   // Virtual exploration cursor for keyboard users (viewport coordinates)
   const cursorRef = useRef<{ x: number; y: number } | null>(null);
@@ -169,42 +212,172 @@ export default function TouchExplorerPage() {
         </button>
       }
     >
-      {/* Status bar showing current element */}
-      {lastDescription && (
+      {/* Mode switcher: UI Elements Sandbox vs Captured Document Layout */}
+      <div className="px-4 pt-4 max-w-3xl w-full mx-auto">
         <div
-          className="sticky top-[53px] z-20 bg-primary-500/15 border-b border-primary-400/20 backdrop-blur px-4 py-2 text-center"
-          role="status"
-          aria-live="polite"
+          role="group"
+          aria-label="Touch Explorer mode"
+          className="flex flex-wrap items-center gap-2"
         >
-          <p className="text-primary-200 text-sm font-medium truncate">
-            {lastDescription}
-          </p>
+          <button
+            type="button"
+            data-testid="touch-mode-sandbox"
+            aria-pressed={explorerMode === "sandbox"}
+            onClick={() => {
+              setExplorerMode("sandbox");
+              announce("UI Elements Sandbox mode active.", "polite");
+            }}
+            className={`min-h-touch px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
+              explorerMode === "sandbox"
+                ? "bg-primary-800 border-primary-400 text-white"
+                : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
+            }`}
+          >
+            UI Elements Sandbox
+          </button>
+          <button
+            type="button"
+            data-testid="touch-mode-document"
+            aria-pressed={explorerMode === "document"}
+            onClick={() => {
+              setExplorerMode("document");
+              announce("Captured Document Layout mode active.", "polite");
+            }}
+            className={`min-h-touch px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
+              explorerMode === "document"
+                ? "bg-primary-800 border-primary-400 text-white"
+                : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
+            }`}
+          >
+            Captured Document Layout
+          </button>
+          <button
+            type="button"
+            data-testid="touch-mode-os"
+            aria-pressed={explorerMode === "os"}
+            onClick={() => {
+              setExplorerMode("os");
+              announce("OS-Wide Cursor Explorer mode active.", "polite");
+            }}
+            className={`min-h-touch px-3.5 py-2 rounded-xl text-sm font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
+              explorerMode === "os"
+                ? "bg-primary-800 border-primary-400 text-white"
+                : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
+            }`}
+          >
+            OS-Wide Explorer
+          </button>
         </div>
-      )}
-
-      {/* Keyboard instructions referenced by the exploration area below */}
-      <p id="touch-explorer-keyboard-help" className="sr-only">
-        Keyboard exploration: use the arrow keys to move the exploration cursor.
-        Each element you land on is announced automatically. Press Enter or Space
-        to repeat the current element description. Press Escape to return home.
-      </p>
-
-      {/* Touch exploration area */}
-      <div
-        ref={containerRef}
-        {...touchHandlers}
-        className="touch-none cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"
-        role="region"
-        aria-label="Touch exploration area. Slide your finger or use arrow keys to explore. Press Enter to hear the current element. Press Escape to leave."
-        aria-describedby="touch-explorer-keyboard-help"
-        tabIndex={0}
-        onKeyDown={handleKeyDown}
-      >
-        <TouchSurface />
       </div>
 
-      {/* Highlight overlay */}
-      <ElementHighlight element={highlightElement} />
+      {explorerMode === "os" ? (
+        <OsInspectorPanel />
+      ) : explorerMode === "document" ? (
+        <div className="px-4 py-4 max-w-3xl w-full mx-auto space-y-4">
+          {activeLayout ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-stone-100">
+                  {activeLayout.title}
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setActiveLayout(SAMPLE_PRESCRIPTION_OCR_LAYOUT);
+                      announce("Loaded sample prescription layout.", "polite");
+                    }}
+                    data-testid="load-sample-ocr-layout"
+                  >
+                    Load Sample Prescription Layout
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      clearLayout();
+                      announce("Cleared captured document layout.", "polite");
+                    }}
+                    data-testid="clear-ocr-layout"
+                  >
+                    Clear Layout
+                  </Button>
+                </div>
+              </div>
+              <OcrDocumentSurface layout={activeLayout} />
+            </>
+          ) : (
+            <section className={`${sectionCard} space-y-3`} aria-label="No captured document layout">
+              <h2 className="text-base font-semibold text-stone-100">
+                No captured OCR layout loaded
+              </h2>
+              <p className="text-sm text-stone-300 leading-relaxed">
+                Capture text or a document in AI Vision (Offline OCR), or load the sample prescription layout below to explore regions by touch, pointer, or arrow keys.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => {
+                    setActiveLayout(SAMPLE_PRESCRIPTION_OCR_LAYOUT);
+                    announce("Loaded sample prescription layout with 7 spatial regions.", "polite");
+                  }}
+                  data-testid="load-sample-ocr-layout"
+                >
+                  Load Sample Prescription Layout
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => navigate("/ai-vision")}
+                >
+                  Open AI Vision
+                </Button>
+              </div>
+            </section>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Status bar showing current element */}
+          {lastDescription && (
+            <div
+              className="sticky top-[53px] z-20 bg-primary-500/15 border-b border-primary-400/20 backdrop-blur px-4 py-2 text-center"
+              role="status"
+              aria-live="polite"
+            >
+              <p className="text-primary-200 text-sm font-medium truncate">
+                {lastDescription}
+              </p>
+            </div>
+          )}
+
+          {/* Keyboard instructions referenced by the exploration area below */}
+          <p id="touch-explorer-keyboard-help" className="sr-only">
+            Keyboard exploration: use the arrow keys to move the exploration cursor.
+            Each element you land on is announced automatically. Press Enter or Space
+            to repeat the current element description. Press Escape to return home.
+          </p>
+
+          {/* Touch exploration area */}
+          <div
+            ref={containerRef}
+            {...touchHandlers}
+            className="touch-none cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"
+            role="region"
+            aria-label="Touch exploration area. Slide your finger or use arrow keys to explore. Press Enter to hear the current element. Press Escape to leave."
+            aria-describedby="touch-explorer-keyboard-help"
+            tabIndex={0}
+            onKeyDown={handleKeyDown}
+          >
+            <TouchSurface />
+          </div>
+
+          {/* Highlight overlay */}
+          <ElementHighlight element={highlightElement} />
+        </>
+      )}
 
       {/* ── Phase 3 flagship additions (all below the exploration area,
              so nothing intercepts touches or hovers on the surface) ── */}
@@ -220,7 +393,7 @@ export default function TouchExplorerPage() {
           <HapticIntensityControl />
         </section>
 
-        <RegionLegend containerRef={containerRef} />
+        {explorerMode === "sandbox" && <RegionLegend containerRef={containerRef} />}
 
         <CalibrationPanel />
 

@@ -8,12 +8,17 @@
 //!   the OS) are recorded in `GlobalShortcutStatusReport` and logged instead of
 //!   failing startup.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+use crate::os_inspector::OsInspectorManager;
+
 pub const SHORTCUT_CLIPBOARD_READER: &str = "CommandOrControl+Alt+R";
 pub const SHORTCUT_CLIPBOARD_BRAILLE: &str = "CommandOrControl+Alt+B";
+pub const SHORTCUT_OS_INSPECTOR: &str = "CommandOrControl+Alt+I";
 
 pub const EVENT_CLIPBOARD_READER: &str = "isvision_global_clipboard_reader";
 pub const EVENT_CLIPBOARD_BRAILLE: &str = "isvision_global_clipboard_braille";
@@ -51,6 +56,13 @@ impl Default for GlobalShortcutStatusReport {
                     id: "clipboard_to_braille".to_string(),
                     accelerator: SHORTCUT_CLIPBOARD_BRAILLE.to_string(),
                     description: "Send clipboard text to Braille / Tactile Output".to_string(),
+                    registered: false,
+                    conflict_reason: None,
+                },
+                ShortcutEntryStatus {
+                    id: "os_inspector_toggle".to_string(),
+                    accelerator: SHORTCUT_OS_INSPECTOR.to_string(),
+                    description: "Toggle OS-Wide Cursor & Touch Explorer".to_string(),
                     registered: false,
                     conflict_reason: None,
                 },
@@ -105,14 +117,19 @@ fn build_clipboard_payload(accelerator: &str) -> ClipboardShortcutPayload {
 
 /// Registers system-wide global shortcuts on desktop and returns an honest
 /// status report including any OS/third-party binding conflicts.
-pub fn register_desktop_shortcuts(app: &AppHandle) -> GlobalShortcutStatusReport {
+pub fn register_desktop_shortcuts(
+    app: &AppHandle,
+    os_inspector: Arc<OsInspectorManager>,
+) -> GlobalShortcutStatusReport {
     let mut report = GlobalShortcutStatusReport::default();
 
     let reader_shortcut: Option<Shortcut> = SHORTCUT_CLIPBOARD_READER.parse().ok();
     let braille_shortcut: Option<Shortcut> = SHORTCUT_CLIPBOARD_BRAILLE.parse().ok();
+    let inspector_shortcut: Option<Shortcut> = SHORTCUT_OS_INSPECTOR.parse().ok();
 
     let reader_id = reader_shortcut.as_ref().map(|s| s.id());
     let braille_id = braille_shortcut.as_ref().map(|s| s.id());
+    let inspector_id = inspector_shortcut.as_ref().map(|s| s.id());
 
     let plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(move |handle, shortcut, event| {
@@ -131,6 +148,8 @@ pub fn register_desktop_shortcuts(app: &AppHandle) -> GlobalShortcutStatusReport
                 if let Err(err) = handle.emit(EVENT_CLIPBOARD_BRAILLE, payload) {
                     eprintln!("Warning: Failed to emit {}: {}", EVENT_CLIPBOARD_BRAILLE, err);
                 }
+            } else if Some(sid) == inspector_id {
+                let _ = os_inspector.toggle();
             }
         })
         .build();
@@ -150,7 +169,7 @@ pub fn register_desktop_shortcuts(app: &AppHandle) -> GlobalShortcutStatusReport
     for (entry, parsed) in report
         .shortcuts
         .iter_mut()
-        .zip([reader_shortcut, braille_shortcut])
+        .zip([reader_shortcut, braille_shortcut, inspector_shortcut])
     {
         match parsed {
             Some(shortcut) => match mgr.register(shortcut) {

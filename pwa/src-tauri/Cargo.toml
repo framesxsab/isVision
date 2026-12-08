@@ -29,3 +29,6 @@ tauri = { version = "2.11.6" }
 tauri-plugin-log = "2"
 tauri-plugin-global-shortcut = "2"
 arboard = "3"
+
+[target.'cfg(windows)'.dependencies]
+uiautomation = "0.25"

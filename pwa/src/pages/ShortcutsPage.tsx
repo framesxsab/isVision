@@ -13,6 +13,7 @@ export default function ShortcutsPage() {
     { key: "S/T", description: "Reader speed up/down" },
     { key: "F6", description: "Voice command anywhere" },
     { key: "Alt+Shift+S", description: "Toggle Screen Reader Mode (mute built-in speech)" },
+    { key: "Alt+Shift+W", description: "End Clinic Kiosk session and wipe all session data" },
     { key: "Cmd+K", description: "Command palette" },
     ...DESKTOP_GLOBAL_SHORTCUTS.map((s) => ({
       key: s.displayKey,

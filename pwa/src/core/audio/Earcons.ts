@@ -55,6 +55,16 @@ class EarconsImpl {
     this.playTone([520, 390], [0.1, 0.15], "triangle", 0.15);
   }
 
+  /** Rising boundary pulse — entering a spatial text line or region */
+  boundaryEnter() {
+    this.playTone([680, 920], [0.03, 0.035], "sine", 0.1);
+  }
+
+  /** Falling boundary pulse — leaving a spatial text line or region */
+  boundaryLeave() {
+    this.playTone([420, 260], [0.03, 0.035], "triangle", 0.08);
+  }
+
   private playTone(
     frequencies: number[],
     durations: number[],

@@ -12,6 +12,7 @@ const routeTitles: Record<string, string> = {
   "/voice-nav": "Voice Navigation",
   "/tactile-output": "Tactile Lab",
   "/tactile-drill": "Tactile Drill",
+  "/vault": "Personal Vault",
 };
 
 /**

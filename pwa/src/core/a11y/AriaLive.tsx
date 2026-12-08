@@ -18,24 +18,25 @@ export function useAnnounce() {
 export function AriaLiveProvider({ children }: { children: ReactNode }) {
   const [politeMessage, setPoliteMessage] = useState("");
   const [assertiveMessage, setAssertiveMessage] = useState("");
-  const timeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const politeTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const assertiveTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const announce = useCallback((message: string, politeness: Politeness = "assertive") => {
-    // Clear first to ensure screen readers pick up repeated messages
+    // Clear first to ensure screen readers pick up repeated messages;
+    // keep polite and assertive timers independent so they never cancel each other.
     if (politeness === "assertive") {
       setAssertiveMessage("");
+      clearTimeout(assertiveTimeoutRef.current);
+      assertiveTimeoutRef.current = setTimeout(() => {
+        setAssertiveMessage(message);
+      }, 50);
     } else {
       setPoliteMessage("");
-    }
-
-    clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => {
-      if (politeness === "assertive") {
-        setAssertiveMessage(message);
-      } else {
+      clearTimeout(politeTimeoutRef.current);
+      politeTimeoutRef.current = setTimeout(() => {
         setPoliteMessage(message);
-      }
-    }, 50);
+      }, 50);
+    }
   }, []);
 
   return (

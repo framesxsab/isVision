@@ -12,7 +12,12 @@
  */
 
 import type { VisionMode } from "../../modules/ai-vision/visionModes";
-import { recognizeTextOffline } from "./offlineOcrProvider";
+import {
+  recognizeTextOffline,
+  type OcrImageDimensions,
+  type OcrLineBox,
+  type OcrNormalizedBox,
+} from "./offlineOcrProvider";
 
 const API_VISION = "/api/vision/describe";
 const API_VISION_TRIAGE = "/api/vision/triage";
@@ -90,6 +95,10 @@ export interface VisionDescriptionWithProvider {
   description: string;
   provider: VisionProviderSource;
   providerLabel: VisionSourceLabel;
+  ocrConfidence?: number;
+  ocrLines?: OcrLineBox[];
+  ocrWords?: OcrNormalizedBox[];
+  imageDimensions?: OcrImageDimensions | null;
 }
 
 export function isOcrEligibleMode(mode: VisionMode): boolean {
@@ -133,6 +142,10 @@ export async function describeVisualSceneWithFallback(params: {
       description: ocr.text,
       provider: "offline_ocr",
       providerLabel: "Offline OCR (On-Device)",
+      ocrConfidence: ocr.confidence,
+      ocrLines: ocr.lines,
+      ocrWords: ocr.words,
+      imageDimensions: ocr.imageDimensions,
     };
   }
 
@@ -142,6 +155,10 @@ export async function describeVisualSceneWithFallback(params: {
       description: ocr.text,
       provider: "offline_ocr",
       providerLabel: "Offline OCR (On-Device)",
+      ocrConfidence: ocr.confidence,
+      ocrLines: ocr.lines,
+      ocrWords: ocr.words,
+      imageDimensions: ocr.imageDimensions,
     };
   }
 
@@ -159,6 +176,10 @@ export async function describeVisualSceneWithFallback(params: {
         description: ocr.text,
         provider: "offline_ocr",
         providerLabel: "Offline OCR (On-Device)",
+        ocrConfidence: ocr.confidence,
+        ocrLines: ocr.lines,
+        ocrWords: ocr.words,
+        imageDimensions: ocr.imageDimensions,
       };
     }
     throw err;

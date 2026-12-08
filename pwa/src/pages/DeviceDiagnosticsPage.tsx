@@ -11,6 +11,10 @@ import {
   getDesktopShortcutStatus,
   type GlobalShortcutStatusReport,
 } from "@/core/platform/desktopShortcuts";
+import {
+  getOsInspectorStatus,
+  type OsInspectorStatus,
+} from "@/core/platform/osInspector";
 
 export default function DeviceDiagnosticsPage() {
   const [current, setCurrent] = useState<string | null>(deviceManager.getCurrentName());
@@ -19,6 +23,7 @@ export default function DeviceDiagnosticsPage() {
   const [tick, setTick] = useState(0);
   const [nativeDiag, setNativeDiag] = useState<RuntimeDiagnostics | null>(null);
   const [shortcutStatus, setShortcutStatus] = useState<GlobalShortcutStatusReport | null>(null);
+  const [osInspectorStatus, setOsInspectorStatus] = useState<OsInspectorStatus | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [exportedJson, setExportedJson] = useState<string | null>(null);
   const announce = useAnnounce();
@@ -104,12 +109,14 @@ export default function DeviceDiagnosticsPage() {
   const refreshDiagnostics = useCallback(async () => {
     setDiagLoading(true);
     try {
-      const [diag, shortcuts] = await Promise.all([
+      const [diag, shortcuts, osInspector] = await Promise.all([
         bridgeClient.getDiagnostics(),
         getDesktopShortcutStatus(),
+        getOsInspectorStatus(),
       ]);
       setNativeDiag(diag);
       setShortcutStatus(shortcuts);
+      setOsInspectorStatus(osInspector);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to fetch diagnostics";
       setError(msg);
@@ -328,6 +335,46 @@ export default function DeviceDiagnosticsPage() {
               </li>
             ))}
           </ul>
+        </section>
+
+        <section
+          aria-labelledby="os-inspector-diag-heading"
+          data-testid="os-inspector-diagnostics"
+          className="surface-panel border border-surface-border rounded-2xl p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 id="os-inspector-diag-heading" className="text-lg font-semibold text-stone-50">
+              OS-Wide UI Automation Inspector
+            </h2>
+            <span className="text-xs px-2.5 py-0.5 rounded bg-surface-2 text-stone-300 font-mono">
+              Global Toggle: Ctrl+Alt+I
+            </span>
+          </div>
+          <p className="text-xs text-stone-400 mb-3">
+            {osInspectorStatus?.supported
+              ? "Dedicated Win32 MTA UI Automation background thread (opt-in only; parks at 0% CPU when idle)."
+              : "Browser / PWA fallback active (Windows UI Automation requires the Tauri desktop shell)."}
+          </p>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-surface-2 border border-surface-border">
+              <dt className="text-stone-400">Inspector State</dt>
+              <dd className="font-mono text-stone-100 mt-1">
+                {osInspectorStatus?.active ? "Active" : "Idle / Opt-in Off"}
+              </dd>
+            </div>
+            <div className="p-3 rounded-xl bg-surface-2 border border-surface-border">
+              <dt className="text-stone-400">Poll Interval / Worker Thread</dt>
+              <dd className="font-mono text-stone-100 mt-1">
+                {osInspectorStatus ? `${osInspectorStatus.pollIntervalMs} ms` : "130 ms"} ·{" "}
+                {osInspectorStatus?.threadRunning ? "Running" : "Not spawned"}
+              </dd>
+            </div>
+          </dl>
+          {osInspectorStatus?.lastError && (
+            <p className="mt-2.5 text-xs text-amber-300" role="status" aria-live="off">
+              {osInspectorStatus.lastError}
+            </p>
+          )}
         </section>
 
         <section aria-labelledby="diag-heading" className="surface-panel border border-surface-border rounded-2xl p-5">

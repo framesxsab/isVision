@@ -26,6 +26,12 @@ export const DESKTOP_GLOBAL_SHORTCUTS = [
     displayKey: "Ctrl+Alt+B / Cmd+Option+B",
     description: "Desktop global: Send clipboard text to Braille / Tactile Output",
   },
+  {
+    id: "os_inspector_toggle",
+    accelerator: "CommandOrControl+Alt+I",
+    displayKey: "Ctrl+Alt+I / Cmd+Option+I",
+    description: "Desktop global: Toggle OS-Wide Cursor & Touch Explorer",
+  },
 ] as const;
 
 export const DESKTOP_SHORTCUT_EVENTS = {

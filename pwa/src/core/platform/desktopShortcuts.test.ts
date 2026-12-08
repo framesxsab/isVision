@@ -71,7 +71,7 @@ describe("desktopShortcuts", () => {
     const status = await getDesktopShortcutStatus();
     expect(status).toEqual(buildBrowserShortcutFallbackStatus());
     expect(status.supported).toBe(false);
-    expect(status.shortcuts).toHaveLength(2);
+    expect(status.shortcuts).toHaveLength(3);
     expect(status.shortcuts.every((s) => s.registered === false)).toBe(true);
   });
 

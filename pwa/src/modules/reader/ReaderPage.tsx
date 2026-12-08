@@ -40,6 +40,13 @@ import {
 
 import type { AccessibleDocument, ReaderVerbosity, CodeSpeechMode } from "@/core/document/AccessibleDocument";
 import { createAccessibleDocument } from "@/core/document/AccessibleDocument";
+import {
+  extractHighStakesFromDocument,
+  prependKeyHighlightsToDocument,
+  stripKeyHighlightsFromDocument,
+} from "@/core/document/structuredExtractors";
+import { HighStakesSummaryPanel } from "@/components/HighStakesSummaryPanel";
+import { KIOSK_WIPE_EVENT } from "@/core/privacy/kioskSession";
 import { mathNodeToSpeech } from "@/core/document/mathAst";
 import { AccessibleBlockRenderer } from "./AccessibleBlockRenderer";
 import { bridgeClient } from "@/core/bridge/bridgeClient";
@@ -103,8 +110,10 @@ export default function ReaderPage() {
   const fontSize = useSettingsStore((s) => s.fontSize);
   const speechRate = useSettingsStore((s) => s.speechRate);
   const setSpeechRate = useSettingsStore((s) => s.setSpeechRate);
+  const kioskMode = useSettingsStore((s) => s.kioskMode);
   const speechRateRef = useRef(speechRate);
   speechRateRef.current = speechRate;
+  const [clinicalSummaryOpen, setClinicalSummaryOpen] = useState(false);
 
   const {
     url,
@@ -137,6 +146,7 @@ export default function ReaderPage() {
     loadUrl,
     loadContent,
     loadDocument,
+    clearDocument,
     play,
     pause,
     togglePlayPause,
@@ -185,15 +195,32 @@ export default function ReaderPage() {
       ? "less than 1 min"
       : `${Math.max(1, Math.round(readingMinutes))} min`;
 
-  // Mirror the loaded URL + position into the persisted resume slot
+  // Mirror the loaded URL + position into the persisted resume slot (suppressed in Kiosk Mode)
   useEffect(() => {
-    if (!url) return;
+    if (!url || kioskMode) return;
     setLastSession({
       route: "/reader",
       payload: { url, title, chunkIndex: currentBlockIndex, total: doc?.blocks.length ?? chunks.length },
       updatedAt: Date.now(),
     });
-  }, [url, title, currentBlockIndex, doc?.blocks.length, chunks.length, setLastSession]);
+  }, [url, title, currentBlockIndex, doc?.blocks.length, chunks.length, setLastSession, kioskMode]);
+
+  // Wipe in-memory Reader state immediately on Clinic Kiosk session end
+  useEffect(() => {
+    function handleKioskWipe() {
+      clearDocument();
+      setLibraryDocs([]);
+      setActiveLibraryId(null);
+      setUrlInput("");
+      setSelectedText("");
+      setPendingScannedPdf(null);
+      setImportError(null);
+      setOcrProgressText("");
+      setClinicalSummaryOpen(false);
+    }
+    window.addEventListener(KIOSK_WIPE_EVENT, handleKioskWipe);
+    return () => window.removeEventListener(KIOSK_WIPE_EVENT, handleKioskWipe);
+  }, [clearDocument]);
 
   // Pick up text handed off from another module (AI Vision, HomePage resume, etc.)
   useEffect(() => {
@@ -583,6 +610,11 @@ export default function ReaderPage() {
           importedDoc = await importLocalFile(file);
         }
 
+        const extraction = extractHighStakesFromDocument(importedDoc);
+        if (extraction.kind !== "none") {
+          importedDoc = prependKeyHighlightsToDocument(importedDoc, extraction);
+        }
+
         const now = Date.now();
         const docTitle = importedDoc.metadata.title || stripFileExtension(file.name) || file.name;
         const entry: SavedLibraryDocument = {
@@ -652,7 +684,7 @@ export default function ReaderPage() {
 
     try {
       const { runOfflineOcrOnPdf } = await import("@/core/document/pdfImporter");
-      const ocrDoc = await runOfflineOcrOnPdf(pendingScannedPdf.bytes, {
+      let ocrDoc = await runOfflineOcrOnPdf(pendingScannedPdf.bytes, {
         title: pendingScannedPdf.title,
         signal: abort.signal,
         onProgress: (page, total) => {
@@ -661,6 +693,11 @@ export default function ReaderPage() {
           announce(msg, "polite");
         },
       });
+
+      const extraction = extractHighStakesFromDocument(ocrDoc);
+      if (extraction.kind !== "none") {
+        ocrDoc = prependKeyHighlightsToDocument(ocrDoc, extraction);
+      }
 
       const now = Date.now();
       const entry: SavedLibraryDocument = {
@@ -804,6 +841,33 @@ export default function ReaderPage() {
     () => libraryDocs.find((d) => d.id === activeLibraryId) ?? null,
     [libraryDocs, activeLibraryId]
   );
+
+  const highStakesExtraction = useMemo(
+    () => (doc ? extractHighStakesFromDocument(doc) : null),
+    [doc]
+  );
+  const highlightsPinned = Boolean(
+    doc?.blocks.some((b) => b.metadata?.highStakesHighlights === true)
+  );
+
+  useEffect(() => {
+    setClinicalSummaryOpen(
+      Boolean(highStakesExtraction && highStakesExtraction.kind !== "none")
+    );
+  }, [doc?.metadata.createdAt, highStakesExtraction?.kind]);
+
+  const handleTogglePinHighlights = useCallback(() => {
+    if (!doc || !highStakesExtraction || highStakesExtraction.kind === "none") return;
+    if (highlightsPinned) {
+      const stripped = stripKeyHighlightsFromDocument(doc);
+      loadDocument(stripped, url);
+      announce("Removed Key Highlights from top of document.", "polite");
+    } else {
+      const pinned = prependKeyHighlightsToDocument(doc, highStakesExtraction);
+      loadDocument(pinned, url);
+      announce("Pinned Key Highlights to top of document.", "polite");
+    }
+  }, [announce, doc, highStakesExtraction, highlightsPinned, loadDocument, url]);
 
   const retryLastLoad = useCallback(() => {
     const raw = url || urlInput.trim();
@@ -1160,6 +1224,18 @@ export default function ReaderPage() {
                   </div>
                 </div>
               </details>
+
+              {doc && highStakesExtraction && (
+                <HighStakesSummaryPanel
+                  extraction={highStakesExtraction}
+                  title={title || doc.metadata.title}
+                  isOpen={clinicalSummaryOpen}
+                  onToggle={() => setClinicalSummaryOpen((open) => !open)}
+                  showHighlightsPinnedToggle
+                  highlightsPinned={highlightsPinned}
+                  onTogglePinHighlights={handleTogglePinHighlights}
+                />
+              )}
             </div>
           )}
 
@@ -1299,10 +1375,18 @@ export default function ReaderPage() {
             className="mt-8 rounded-2xl bg-surface-1 border border-surface-border p-4"
             data-testid="reader-library"
           >
-            <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 id="reader-library-heading" className="text-base font-semibold text-stone-100">
                 Recent Documents / Library ({libraryDocs.length})
               </h2>
+              {kioskMode && (
+                <span
+                  data-testid="reader-kiosk-ephemeral-badge"
+                  className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-950/60 text-amber-200 border border-amber-500/40"
+                >
+                  Clinic Kiosk: Memory Only (No IndexedDB)
+                </span>
+              )}
             </div>
             {libraryDocs.length === 0 ? (
               <p className="text-sm text-stone-300">

@@ -13,6 +13,7 @@ import type {
   AccessibleDocument,
   AccessibleDocumentMetadata,
 } from "../../core/document/AccessibleDocument";
+import { useSettingsStore } from "../../core/store/settingsStore";
 
 const DB_NAME = "isvision-reader-library";
 const DB_VERSION = 1;
@@ -50,9 +51,22 @@ export interface SavedLibraryDocument {
 }
 
 const memoryFallback = new Map<string, SavedLibraryDocument>();
+let ephemeralOverride = false;
+
+export function setReaderLibraryEphemeral(enabled: boolean): void {
+  ephemeralOverride = Boolean(enabled);
+}
+
+export function isReaderLibraryEphemeral(): boolean {
+  return ephemeralOverride || Boolean(useSettingsStore.getState().kioskMode);
+}
 
 function hasIndexedDb(): boolean {
   return typeof indexedDB !== "undefined" && indexedDB !== null;
+}
+
+function shouldUseVolatileMemory(): boolean {
+  return !hasIndexedDb() || isReaderLibraryEphemeral();
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -83,7 +97,7 @@ export async function saveLibraryDocument(
     updatedAt: entry.updatedAt || Date.now(),
   };
 
-  if (!hasIndexedDb()) {
+  if (shouldUseVolatileMemory()) {
     memoryFallback.set(record.id, structuredClone(record));
     return record;
   }
@@ -105,7 +119,7 @@ export async function saveLibraryDocument(
 export async function getLibraryDocument(id: string): Promise<SavedLibraryDocument | null> {
   if (!id) return null;
 
-  if (!hasIndexedDb()) {
+  if (shouldUseVolatileMemory()) {
     const found = memoryFallback.get(id);
     return found ? structuredClone(found) : null;
   }
@@ -124,7 +138,7 @@ export async function getLibraryDocument(id: string): Promise<SavedLibraryDocume
 }
 
 export async function listLibraryDocuments(): Promise<SavedLibraryDocument[]> {
-  if (!hasIndexedDb()) {
+  if (shouldUseVolatileMemory()) {
     return Array.from(memoryFallback.values())
       .map((item) => structuredClone(item))
       .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -203,7 +217,7 @@ export async function removeLibraryBookmark(
 export async function deleteLibraryDocument(id: string): Promise<void> {
   if (!id) return;
 
-  if (!hasIndexedDb()) {
+  if (shouldUseVolatileMemory()) {
     memoryFallback.delete(id);
     return;
   }
@@ -222,8 +236,8 @@ export async function deleteLibraryDocument(id: string): Promise<void> {
 }
 
 export async function clearLibrary(): Promise<void> {
+  memoryFallback.clear();
   if (!hasIndexedDb()) {
-    memoryFallback.clear();
     return;
   }
 

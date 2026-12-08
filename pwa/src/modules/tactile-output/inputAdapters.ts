@@ -3,6 +3,7 @@ import {
   createDocumentFromText,
   documentToTactileText,
 } from "../../core/document/AccessibleDocument";
+import { useSettingsStore } from "../../core/store/settingsStore";
 
 // Input adapters for the Tactile Lab — clipboard paste, local file read, and a
 // cross-route handoff so other modules (Reader, future Touch Explorer) can ship
@@ -103,9 +104,11 @@ export function detectCodeOrMath(text: string): boolean {
   return codePatterns.some((pattern) => pattern.test(text));
 }
 
+let volatileHandoff: HandoffPayload | null = null;
+
 // Stash text or an AccessibleDocument for the Tactile Lab to pick up on its next
 // mount. We trim to the same cap the file/clipboard paths use so a giant article
-// can't blow up the page.
+// can't blow up the page. When kioskMode is active, keep strictly in volatile memory.
 export function pushTactileHandoff(
   input: string | AccessibleDocument,
   source: string,
@@ -134,16 +137,44 @@ export function pushTactileHandoff(
     recommendedMode,
     document: doc,
   };
+
+  if (useSettingsStore.getState().kioskMode) {
+    volatileHandoff = payload;
+    try {
+      sessionStorage.removeItem(TACTILE_HANDOFF_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    return;
+  }
+
   try {
     sessionStorage.setItem(TACTILE_HANDOFF_KEY, JSON.stringify(payload));
   } catch {
     // SessionStorage can throw in private mode / quota-exceeded. The caller
     // already updates the user via speech, so silently dropping the handoff
     // is the least-surprising fallback.
+    volatileHandoff = payload;
+  }
+}
+
+export function clearTactileHandoff(): void {
+  volatileHandoff = null;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(TACTILE_HANDOFF_KEY);
+    }
+  } catch {
+    // Ignore storage errors
   }
 }
 
 export function takeTactileHandoff(): HandoffPayload | null {
+  if (volatileHandoff) {
+    const payload = volatileHandoff;
+    volatileHandoff = null;
+    return payload;
+  }
   try {
     const raw = sessionStorage.getItem(TACTILE_HANDOFF_KEY);
     if (!raw) return null;

@@ -30,6 +30,11 @@ import {
 import { useBridgeStore } from "@/core/bridge/bridgeStore";
 import { getRuntimeCapabilities } from "@/core/platform/runtimeCapabilities";
 import { bridgeClient } from "@/core/bridge/bridgeClient";
+import { useAnnounce } from "@/core/a11y/AriaLive";
+import {
+  endKioskSessionAndWipe,
+  KIOSK_WIPE_CONFIRMATION,
+} from "@/core/privacy/kioskSession";
 
 // Inline icon helpers — kept here to avoid bloating the shared Icons module
 // for one-off section adornments.
@@ -142,12 +147,14 @@ function ToggleRow({
   label,
   hint,
   disabled,
+  testId,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
   hint?: string;
   disabled?: boolean;
+  testId?: string;
 }) {
   return (
     <label
@@ -163,10 +170,12 @@ function ToggleRow({
         <input
           type="checkbox"
           role="switch"
+          aria-label={label}
           aria-checked={checked}
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
           disabled={disabled}
+          data-testid={testId}
           className="peer sr-only"
         />
         <span
@@ -195,6 +204,7 @@ function ToggleRow({
 
 export default function SettingsPage() {
   const navigate = useNavigate();
+  const announce = useAnnounce();
   const settings = useSettingsStore();
   const setSetupStatus = useSettingsStore((s) => s.setSetupStatus);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -203,6 +213,7 @@ export default function SettingsPage() {
   const [precacheBusy, setPrecacheBusy] = useState(false);
   const [precacheMessage, setPrecacheMessage] = useState("");
   const [clearMessage, setClearMessage] = useState("");
+  const [kioskWipeMessage, setKioskWipeMessage] = useState("");
   const tactileStoreState = useTactileStore;
   const persistImportedText = useTactileStore((s) => s.persistImportedText);
   const setPersistImportedText = useTactileStore((s) => s.setPersistImportedText);
@@ -533,6 +544,88 @@ export default function SettingsPage() {
         precacheBusy={precacheBusy}
         precacheMessage={precacheMessage}
       />
+
+      <Panel
+        id="personal-vault"
+        title="Personal Memory Vault & Encrypted Backup"
+        description="Save known medication/household tags for AI Vision matching, reconnect check-ins, and PBKDF2 + AES-GCM encrypted local backups (.isv-vault.json)."
+        icon={<span className="text-amber-300"><LockIcon /></span>}
+        accent="bg-amber-500/10 border-amber-400/30"
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-stone-300 leading-relaxed">
+            Stored strictly locally in IndexedDB on this device. When Clinic Kiosk Mode is enabled below, persistent vault writes are disabled and volatile entries are wiped on Alt+Shift+W.
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => navigate("/vault")}
+            data-testid="settings-open-vault-btn"
+          >
+            Open Personal Vault &amp; Encrypted Backup
+          </Button>
+        </div>
+      </Panel>
+
+      <Panel
+        id="kiosk-privacy"
+        title="Shared / Clinic Kiosk Privacy"
+        description="Zero-persistence mode for shared clinic kiosks, libraries, and assistive technology labs."
+        icon={<span className="text-amber-300"><LockIcon /></span>}
+        accent="bg-amber-500/10 border-amber-400/30"
+      >
+        <div className="space-y-4">
+          <ToggleRow
+            checked={settings.kioskMode}
+            onChange={(next) => {
+              settings.setKioskMode(next);
+              if (next) {
+                setPersistImportedText(false);
+                announce(
+                  "Clinic Kiosk Mode enabled. Screen Reader Mode and Private Offline OCR active. Persistent storage disabled.",
+                  "polite"
+                );
+              } else {
+                announce("Clinic Kiosk Mode disabled.", "polite");
+              }
+            }}
+            label="Shared / Clinic Kiosk Mode"
+            hint="Automatically enables Screen Reader Mode and Private Offline OCR Only, disables IndexedDB library writes, and keeps imported documents, OCR captures, and handoffs strictly in volatile memory."
+            testId="kiosk-mode-switch"
+          />
+
+          <div className="pt-3 border-t border-surface-border flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={async () => {
+                await endKioskSessionAndWipe();
+                setKioskWipeMessage(KIOSK_WIPE_CONFIRMATION);
+                announce(KIOSK_WIPE_CONFIRMATION, "polite");
+              }}
+              aria-keyshortcuts="Alt+Shift+W"
+              data-testid="kiosk-wipe-button"
+              className="border-rose-400/50 bg-rose-950/50 hover:bg-rose-900/60 text-rose-100"
+            >
+              End Session &amp; Wipe Data (Alt+Shift+W)
+            </Button>
+            <span className="text-xs text-stone-300">
+              Shortcut: <span className="font-mono text-primary-300">Alt+Shift+W</span>
+            </span>
+          </div>
+
+          {kioskWipeMessage && (
+            <p
+              className="text-xs text-emerald-300 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/20"
+              role="status"
+              aria-live="polite"
+              data-testid="kiosk-wipe-status"
+            >
+              {kioskWipeMessage}
+            </p>
+          )}
+        </div>
+      </Panel>
 
       <PrivacyPanel
         onClearLocalData={clearLocalData}

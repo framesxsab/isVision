@@ -5,6 +5,7 @@ import { SkipLinks } from "@/core/a11y/SkipLinks";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { UpdateBanner } from "@/components/UpdateBanner";
+import { KioskSessionBar } from "@/components/KioskSessionBar";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { TabBar } from "@/components/TabBar";
 import { VoiceFab } from "@/components/VoiceFab";
@@ -12,6 +13,7 @@ import { useSettingsStore } from "@/core/store/settingsStore";
 import { useRouteAnnounce } from "@/core/hooks/useRouteAnnounce";
 import { useGlobalVoiceHotkey } from "@/core/hooks/useGlobalVoiceHotkey";
 import { useScreenReaderModeHotkey } from "@/core/hooks/useScreenReaderModeHotkey";
+import { useKioskModeHotkey } from "@/core/hooks/useKioskModeHotkey";
 import { useDesktopGlobalShortcuts } from "@/core/hooks/useDesktopGlobalShortcuts";
 import { useDarkModeSync } from "@/core/hooks/useDarkModeSync";
 
@@ -32,6 +34,7 @@ const HardwareEmulatorPage = lazy(() => import("@/modules/tactile-output/Hardwar
 const DeviceDiagnosticsPage = lazy(() => import("@/pages/DeviceDiagnosticsPage"));
 const ResearchPlaygroundPage = lazy(() => import("@/pages/ResearchPlaygroundPage"));
 const ShortcutsPage = lazy(() => import("@/pages/ShortcutsPage"));
+const PersonalVaultPage = lazy(() => import("@/modules/vault/PersonalVaultPage"));
 
 function PageLoader() {
   return (
@@ -65,6 +68,9 @@ export default function App() {
   // Alt+Shift+S global hotkey to toggle Screen Reader Mode
   useScreenReaderModeHotkey();
 
+  // Alt+Shift+W global hotkey to end Clinic Kiosk session and wipe data
+  useKioskModeHotkey();
+
   // System-wide desktop global shortcuts (no-op in browser/PWA mode)
   useDesktopGlobalShortcuts();
 
@@ -76,6 +82,7 @@ export default function App() {
       <SkipLinks />
       <UpdateBanner />
       <OfflineBanner />
+      <KioskSessionBar />
       <main id="main-content" className="pb-nav">
         <ErrorBoundary moduleName="app">
           <Suspense fallback={<PageLoader />}>
@@ -169,6 +176,14 @@ export default function App() {
                 element={
                   <ErrorBoundary moduleName="Shortcuts">
                     <RequireOnboarding><ShortcutsPage /></RequireOnboarding>
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/vault"
+                element={
+                  <ErrorBoundary moduleName="Personal Vault">
+                    <RequireOnboarding><PersonalVaultPage /></RequireOnboarding>
                   </ErrorBoundary>
                 }
               />

@@ -30,6 +30,7 @@ export const PRIMARY_NAV_ITEMS: PrimaryNavItem[] = [
 export const ADVANCED_NAV_ITEMS: AdvancedNavItem[] = [
   { path: "/", label: "Home Overview", category: "Assistive" },
   { path: "/touch-explorer", label: "Touch Explorer", category: "Assistive" },
+  { path: "/vault", label: "Personal Vault", category: "Assistive" },
   { path: "/voice-nav", label: "Voice Navigation", category: "Assistive" },
   { path: "/tactile-drill", label: "Tactile Drill", category: "Assistive" },
   { path: "/tactile-graphics", label: "Tactile Graphics", category: "Assistive" },
