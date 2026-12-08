@@ -8,6 +8,8 @@ import {
 } from "../audio/spatialCueRuntime";
 import { speechEngine } from "../audio/SpeechEngine";
 
+speechEngine.setExplicitSpeechOnly(true);
+
 export type PermissionState = "unknown" | "granted" | "denied";
 
 export const DEFAULT_LOCAL_VLM_ENDPOINT = "http://127.0.0.1:11434/api/generate";
@@ -312,6 +314,7 @@ export const useSettingsStore = create<SettingsState>()(
       // v9 → v10: add kioskMode default (false).
       // v10 → v11: add spatialCueProfileId + localVlm bridge defaults (Phase D.4b).
       onRehydrateStorage: () => (state) => {
+        speechEngine.setExplicitSpeechOnly(true);
         if (state) {
           speechEngine.setScreenReaderMode(Boolean(state.screenReaderMode || state.kioskMode));
           setSpatialRuntimePreferences({

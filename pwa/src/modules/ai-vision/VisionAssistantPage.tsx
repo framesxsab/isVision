@@ -313,13 +313,9 @@ export default function VisionAssistantPage() {
     if (videoRef.current) {
       startCamera(videoRef.current);
     }
-    announce("AI Vision is ready. Point your camera at something and tap the capture button.");
-    speechEngine.speak(
-      "AI Vision is ready. Point your camera at something and tap the large capture button at the bottom."
-    );
 
     return () => stopCamera();
-  }, [startCamera, stopCamera, announce]);
+  }, [startCamera, stopCamera]);
 
   useEffect(() => {
     function runVisionVoiceAction(action: VoiceAction | undefined) {
@@ -675,7 +671,7 @@ export default function VisionAssistantPage() {
             className="max-w-lg mx-auto mt-2 px-3 py-1.5 rounded-lg bg-surface-2 border border-surface-border text-xs text-stone-200 flex items-center justify-between gap-2"
           >
             <span>{framingStatus.guidanceMessage}</span>
-            <span className="font-mono text-[11px] text-stone-300">
+            <span aria-hidden="true" className="font-mono text-[11px] text-stone-300">
               {framingStatus.readyToCapture ? "Ready" : "Adjusting"}
             </span>
           </div>
@@ -732,7 +728,10 @@ export default function VisionAssistantPage() {
                   <p className="text-sm font-semibold text-emerald-50">
                     Matched Saved Item: {vaultMatch.item.label}
                   </p>
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-900/70 text-emerald-200 border border-emerald-500/30">
+                  <span
+                    aria-hidden="true"
+                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-900/70 text-emerald-200 border border-emerald-500/30"
+                  >
                     {vaultMatch.matchReason === "code"
                       ? `Code Match (${vaultMatch.matchedCode ?? "exact"})`
                       : `Text Match (${Math.round(vaultMatch.confidence * 100)}%)`}
@@ -797,7 +796,7 @@ export default function VisionAssistantPage() {
             )}
 
             {resultProviderLabel && (
-              <div className="mb-2 flex flex-wrap items-center gap-2">
+              <div className="mb-2 flex flex-wrap items-center gap-2" aria-hidden="true">
                 <span
                   data-testid="vision-provider-badge"
                   className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface-2 text-stone-200 border border-surface-border"
@@ -1064,7 +1063,7 @@ export default function VisionAssistantPage() {
                 >
                   Ask a Follow-Up Question
                 </h3>
-                <span className="text-[11px] font-mono text-stone-400">
+                <span aria-hidden="true" className="text-[11px] font-mono text-stone-400">
                   {localVlmEnabled && !kioskMode
                     ? "Local VLM + Offline Fallback"
                     : "100% Offline OCR Q&A"}
@@ -1134,7 +1133,7 @@ export default function VisionAssistantPage() {
                         <span className="font-semibold text-primary-200">
                           Q: {turn.question}
                         </span>
-                        <span className="font-mono text-[11px] text-stone-300">
+                        <span aria-hidden="true" className="font-mono text-[11px] text-stone-300">
                           {turn.sourceLabel}
                         </span>
                       </div>
@@ -1230,7 +1229,10 @@ export default function VisionAssistantPage() {
                     className="w-full text-left bg-surface-2 border border-surface-border rounded-xl p-3 text-sm text-stone-300 hover:bg-surface-3 min-h-touch transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"
                     aria-label={`Replay (${VISION_MODES[entry.mode]?.label ?? entry.mode}): ${entry.description.slice(0, 50)}...`}
                   >
-                    <div className="flex items-center justify-between text-xs text-stone-500 mb-1">
+                    <div
+                      aria-hidden="true"
+                      className="flex items-center justify-between text-xs text-stone-500 mb-1"
+                    >
                       <span>{new Date(entry.timestamp).toLocaleTimeString()}</span>
                       <span className="font-medium text-stone-400">
                         {VISION_MODES[entry.mode]?.shortLabel ?? entry.mode}

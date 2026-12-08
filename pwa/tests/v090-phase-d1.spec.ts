@@ -27,10 +27,10 @@ test.describe("v0.9.0 Phase D.1 — Touch-to-Explore, High-Stakes Extractors & C
     const surface = page.getByTestId("ocr-touch-surface");
     await expect(surface).toBeVisible();
 
-    // Pointer hover over region 3 ("Amoxicillin 500 mg Capsules")
-    await page.getByTestId("ocr-region-3").hover();
+    // Pointer press over region 3 ("Amoxicillin 500 mg Capsules" -> spoken as "milligrams")
+    await page.getByTestId("ocr-region-3").click();
     await expect(page.getByTestId("ocr-explorer-status")).toContainText(
-      "Amoxicillin 500 mg Capsules"
+      "Amoxicillin 500 milligrams Capsules"
     );
 
     // Keyboard navigation parity: focus region and navigate via Arrow keys
@@ -41,13 +41,19 @@ test.describe("v0.9.0 Phase D.1 — Touch-to-Explore, High-Stakes Extractors & C
     );
 
     await page.keyboard.press("ArrowDown");
-    await expect(page.getByTestId("ocr-explorer-status")).toContainText("Rx #8492014");
+    await expect(page.getByTestId("ocr-explorer-status")).toContainText(
+      "Prescription number 8492014"
+    );
 
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByTestId("ocr-explorer-status")).toContainText("Exp: 11/2027");
+    await expect(page.getByTestId("ocr-explorer-status")).toContainText(
+      "Expires: 11/2027"
+    );
 
     await page.keyboard.press("ArrowLeft");
-    await expect(page.getByTestId("ocr-explorer-status")).toContainText("Rx #8492014");
+    await expect(page.getByTestId("ocr-explorer-status")).toContainText(
+      "Prescription number 8492014"
+    );
 
     await page.keyboard.press("End");
     await expect(page.getByTestId("ocr-explorer-status")).toContainText(

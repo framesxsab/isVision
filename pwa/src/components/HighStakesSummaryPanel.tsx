@@ -15,7 +15,9 @@ import {
   type StructuredExtractionResult,
 } from "@/core/document/structuredExtractors";
 import { useAnnounce } from "@/core/a11y/AriaLive";
+import { formatFilenameForSpeech } from "@/core/a11y/speechTextNormalizer";
 import { speechEngine } from "@/core/audio/SpeechEngine";
+import { useSettingsStore } from "@/core/store/settingsStore";
 
 interface HighStakesSummaryPanelProps {
   extraction: StructuredExtractionResult;
@@ -53,10 +55,13 @@ export function HighStakesSummaryPanel({
     const result = exportStructuredSummaryToBrf(extraction, {
       title: title || extraction.title,
     });
-    const msg = `Exported Braille summary file ${result.filename} (${result.lineCount} lines).`;
+    const spokenName = formatFilenameForSpeech(result.filename);
+    const msg = `Exported Braille summary ${spokenName}, ${result.lineCount} lines.`;
     setExportStatus(msg);
     announce(msg, "polite");
-    speechEngine.interrupt(msg);
+    if (!useSettingsStore.getState().screenReaderMode) {
+      speechEngine.interrupt(msg);
+    }
   };
 
   const handleExportTxt = () => {
@@ -64,10 +69,13 @@ export function HighStakesSummaryPanel({
       extraction,
       title || extraction.title
     );
-    const msg = `Exported plain-text summary ${result.filename}.`;
+    const spokenName = formatFilenameForSpeech(result.filename);
+    const msg = `Exported plain-text summary ${spokenName}.`;
     setExportStatus(msg);
     announce(msg, "polite");
-    speechEngine.interrupt(msg);
+    if (!useSettingsStore.getState().screenReaderMode) {
+      speechEngine.interrupt(msg);
+    }
   };
 
   const handleCopyTxt = async () => {
@@ -77,7 +85,9 @@ export function HighStakesSummaryPanel({
       const msg = "Copied high-stakes summary to clipboard.";
       setExportStatus(msg);
       announce(msg, "polite");
-      speechEngine.interrupt(msg);
+      if (!useSettingsStore.getState().screenReaderMode) {
+        speechEngine.interrupt(msg);
+      }
     } catch {
       const msg = "Could not copy summary. Clipboard access is blocked.";
       setExportStatus(msg);
@@ -96,11 +106,15 @@ export function HighStakesSummaryPanel({
           type="button"
           onClick={onToggle}
           aria-expanded={isOpen}
+          aria-label={`Clinical and high-stakes summary, ${badgeLabel}`}
           data-testid="clinical-summary-toggle"
           className="min-h-touch flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
         >
           <span>Clinical / High-Stakes Summary</span>
-          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-primary-900/70 text-primary-200 border border-primary-400/40">
+          <span
+            aria-hidden="true"
+            className="text-xs font-medium px-2 py-0.5 rounded-full bg-primary-900/70 text-primary-200 border border-primary-400/40"
+          >
             {badgeLabel}
           </span>
         </button>

@@ -23,6 +23,7 @@ import {
   downloadBrfFile,
   type BrfExportResult,
 } from "../../modules/tactile-output/brfExporter";
+import { normalizeForSpeech } from "../a11y/speechTextNormalizer";
 
 export type HighStakesDocumentKind =
   | "medication"
@@ -780,6 +781,33 @@ export function formatStructuredSummaryPlainText(
     }
   }
   return lines.join("\n").trim();
+}
+
+/**
+ * Format a StructuredExtractionResult into calm, natural spoken phrasing.
+ */
+export function formatStructuredSummaryForSpeech(
+  extraction: StructuredExtractionResult
+): string {
+  const parts: string[] = [];
+  if (extraction.title) {
+    parts.push(normalizeForSpeech(extraction.title));
+  }
+  if (extraction.lowConfidenceWarning) {
+    parts.push(normalizeForSpeech(extraction.lowConfidenceWarning));
+  }
+  if (extraction.safetyBanner) {
+    parts.push(normalizeForSpeech(extraction.safetyBanner));
+  }
+  if (extraction.summaryLines.length > 0) {
+    parts.push(
+      extraction.summaryLines
+        .map((line) => normalizeForSpeech(line))
+        .filter(Boolean)
+        .join(". ")
+    );
+  }
+  return normalizeForSpeech(parts.join(". "));
 }
 
 /**

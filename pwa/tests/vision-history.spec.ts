@@ -64,8 +64,8 @@ test.describe("AI Vision history and handoffs", () => {
 
     await page.getByRole("button", { name: "Clear vision history" }).click();
 
-    // Assertive live region carries the spoken confirmation.
-    await expect(page.getByRole("alert")).toHaveText(/Vision history cleared/);
+    // Polite live region carries the spoken confirmation.
+    await expect(page.locator('div[role="status"].sr-only')).toHaveText(/Vision history cleared/);
     await expect(page.getByText(DESCRIPTION)).toHaveCount(0);
     await expect(page.getByRole("group", { name: "Description actions" })).toHaveCount(0);
   });

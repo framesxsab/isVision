@@ -95,7 +95,7 @@ test.describe("Reader STEM & Semantic Navigation Suite", () => {
     await nextHeadingBtn.click();
 
     // Verify heading announcement
-    await expect(page.getByRole("alert")).toHaveText(/Algorithm Implementation/);
+    await expect(page.locator('div[role="status"].sr-only')).toHaveText(/Algorithm Implementation/);
   });
 
   test("supports code line navigation with indentation announcements", async ({ page }) => {
@@ -113,7 +113,7 @@ test.describe("Reader STEM & Semantic Navigation Suite", () => {
     await expect(nextLineBtn).toBeVisible();
     await nextLineBtn.click();
 
-    await expect(page.getByRole("alert")).toHaveText(/indent level 1|if n <= 1/);
+    await expect(page.locator('div[role="status"].sr-only')).toHaveText(/indent level 1|if n <= 1/);
   });
 
   test("supports table cell navigation with coordinates and header context", async ({ page }) => {
@@ -131,7 +131,7 @@ test.describe("Reader STEM & Semantic Navigation Suite", () => {
     await expect(nextCellBtn).toBeVisible();
     await nextCellBtn.click();
 
-    await expect(page.getByRole("alert")).toHaveText(/row|col|Input Size|Small|Runtime|12ms/i);
+    await expect(page.locator('div[role="status"].sr-only')).toHaveText(/row|col|Input Size|Small|Runtime|12ms/i);
   });
 
   test("hands off structured technical block to Tactile Lab with Grade 1 Braille", async ({ page }) => {

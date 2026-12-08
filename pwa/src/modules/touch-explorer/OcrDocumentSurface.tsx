@@ -22,6 +22,7 @@ import {
 import type { OcrLineBox } from "@/core/ai/offlineOcrProvider";
 import type { CapturedOcrLayout } from "@/core/document/ocrLayoutSession";
 import { useAnnounce } from "@/core/a11y/AriaLive";
+import { normalizeForSpeech } from "@/core/a11y/speechTextNormalizer";
 import { earcons } from "@/core/audio/Earcons";
 import { spatialAudio } from "@/core/audio/SpatialAudio";
 import { speechEngine } from "@/core/audio/SpeechEngine";
@@ -53,6 +54,23 @@ function findRegionAtPoint(
     }
   }
   return null;
+}
+
+const DWELL_MS = 180;
+const DEAD_ZONE_PADDING = 0.008;
+
+function isWithinRegionWithPadding(
+  line: OcrLineBox,
+  nx: number,
+  ny: number,
+  padding: number
+): boolean {
+  return (
+    nx >= line.x0 - padding &&
+    nx <= line.x1 + padding &&
+    ny >= line.y0 - padding &&
+    ny <= line.y1 + padding
+  );
 }
 
 function findNextHorizontalRegion(
@@ -96,6 +114,8 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
   const surfaceRef = useRef<HTMLDivElement>(null);
   const activeIndexRef = useRef<number | null>(null);
   const lastMoveAtRef = useRef(0);
+  const dwellTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingTargetRef = useRef<number | "blank" | null>(null);
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [statusText, setStatusText] = useState<string>(
@@ -109,6 +129,8 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
   const spatialAudioEnabled = useSettingsStore((s) => s.spatialAudioEnabled);
 
   useEffect(() => {
+    clearTimeout(dwellTimerRef.current);
+    pendingTargetRef.current = null;
     activeIndexRef.current = null;
     setActiveIndex(null);
     setStatusText(
@@ -116,6 +138,9 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
         ? `${layout.title}: ${layout.lines.length} spatial text regions detected. Drag across the document or focus and use arrow keys.`
         : "No spatial text regions detected in this capture."
     );
+    return () => {
+      clearTimeout(dwellTimerRef.current);
+    };
   }, [layout]);
 
   const speakIfAllowed = useCallback((text: string) => {
@@ -133,8 +158,9 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
       activeIndexRef.current = index;
       setActiveIndex(index);
 
+      const cleanLineText = normalizeForSpeech(line.text) || line.text;
       const posLabel = describeSpatialPosition(line);
-      const lineAnnouncement = `Line ${index + 1} of ${layout.lines.length} (${posLabel}): ${line.text}`;
+      const lineAnnouncement = `Line ${index + 1} of ${layout.lines.length} (${posLabel}): ${cleanLineText}`;
       setStatusText(lineAnnouncement);
 
       earcons.boundaryEnter();
@@ -148,7 +174,7 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
       }
 
       announce(lineAnnouncement, "polite");
-      speakIfAllowed(line.text);
+      speakIfAllowed(cleanLineText);
     },
     [announce, hapticEnabled, layout.lines, spatialAudioEnabled, speakIfAllowed]
   );
@@ -167,9 +193,9 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
   }, [announce, hapticEnabled]);
 
   const exploreViewportPoint = useCallback(
-    (clientX: number, clientY: number) => {
+    (clientX: number, clientY: number, immediate = false) => {
       const now = Date.now();
-      if (now - lastMoveAtRef.current < 60) return;
+      if (!immediate && now - lastMoveAtRef.current < 40) return;
       lastMoveAtRef.current = now;
 
       const surface = surfaceRef.current;
@@ -182,31 +208,77 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
       const ny = (clientY - rect.top) / rect.height;
       if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return;
 
-      const hit = findRegionAtPoint(layout.lines, nx, ny);
-      if (hit !== null) {
-        activateRegion(hit);
-      } else {
-        leaveRegionToBlank();
+      let hit = findRegionAtPoint(layout.lines, nx, ny);
+
+      // Spatial dead-zone padding around the active region prevents border jitter
+      if (hit === null && activeIndexRef.current !== null) {
+        const activeLine = layout.lines[activeIndexRef.current];
+        if (
+          activeLine &&
+          isWithinRegionWithPadding(activeLine, nx, ny, DEAD_ZONE_PADDING)
+        ) {
+          hit = activeIndexRef.current;
+        }
       }
+
+      const target: number | "blank" = hit !== null ? hit : "blank";
+      const current: number | "blank" =
+        activeIndexRef.current !== null ? activeIndexRef.current : "blank";
+
+      if (target === current) {
+        clearTimeout(dwellTimerRef.current);
+        pendingTargetRef.current = null;
+        return;
+      }
+
+      if (immediate) {
+        clearTimeout(dwellTimerRef.current);
+        pendingTargetRef.current = null;
+        if (hit !== null) {
+          activateRegion(hit);
+        } else {
+          leaveRegionToBlank();
+        }
+        return;
+      }
+
+      if (pendingTargetRef.current === target) {
+        return;
+      }
+
+      clearTimeout(dwellTimerRef.current);
+      pendingTargetRef.current = target;
+      dwellTimerRef.current = setTimeout(() => {
+        pendingTargetRef.current = null;
+        if (typeof target === "number") {
+          activateRegion(target);
+        } else {
+          leaveRegionToBlank();
+        }
+      }, DWELL_MS);
     },
     [activateRegion, layout.lines, leaveRegionToBlank]
   );
 
   const handlePointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
-      exploreViewportPoint(e.clientX, e.clientY);
+      exploreViewportPoint(e.clientX, e.clientY, true);
     },
     [exploreViewportPoint]
   );
 
   const handlePointerMove = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
-      exploreViewportPoint(e.clientX, e.clientY);
+      // Never emit live-region updates or speech on passive pointer hover
+      if (e.buttons === 0 && e.pointerType === "mouse") return;
+      exploreViewportPoint(e.clientX, e.clientY, false);
     },
     [exploreViewportPoint]
   );
 
   const handlePointerLeave = useCallback(() => {
+    clearTimeout(dwellTimerRef.current);
+    pendingTargetRef.current = null;
     if (activeIndexRef.current !== null) {
       earcons.boundaryLeave();
       activeIndexRef.current = null;
@@ -218,7 +290,7 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
     (e: TouchEvent<HTMLDivElement>) => {
       const touch = e.touches[0];
       if (touch) {
-        exploreViewportPoint(touch.clientX, touch.clientY);
+        exploreViewportPoint(touch.clientX, touch.clientY, true);
       }
     },
     [exploreViewportPoint]
@@ -228,7 +300,7 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
     (e: TouchEvent<HTMLDivElement>) => {
       const touch = e.touches[0];
       if (touch) {
-        exploreViewportPoint(touch.clientX, touch.clientY);
+        exploreViewportPoint(touch.clientX, touch.clientY, false);
       }
     },
     [exploreViewportPoint]

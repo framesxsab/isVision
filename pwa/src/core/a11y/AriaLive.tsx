@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
+import { normalizeForSpeech } from "./speechTextNormalizer";
 
 export type Politeness = "polite" | "assertive";
 
@@ -73,8 +74,9 @@ export function AriaLiveProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const announce = useCallback((message: string, politeness: Politeness = "assertive") => {
-    if (!deduplicatorRef.current.shouldAnnounce(message, politeness)) {
+  const announce = useCallback((message: string, politeness: Politeness = "polite") => {
+    const spokenMessage = normalizeForSpeech(message);
+    if (!deduplicatorRef.current.shouldAnnounce(spokenMessage, politeness)) {
       return;
     }
 
@@ -84,13 +86,13 @@ export function AriaLiveProvider({ children }: { children: ReactNode }) {
       setAssertiveMessage("");
       clearTimeout(assertiveTimeoutRef.current);
       assertiveTimeoutRef.current = setTimeout(() => {
-        setAssertiveMessage(message);
+        setAssertiveMessage(spokenMessage);
       }, 50);
     } else {
       setPoliteMessage("");
       clearTimeout(politeTimeoutRef.current);
       politeTimeoutRef.current = setTimeout(() => {
-        setPoliteMessage(message);
+        setPoliteMessage(spokenMessage);
       }, 50);
     }
   }, []);

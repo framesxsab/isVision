@@ -41,9 +41,9 @@ test.describe("Touch Explorer", () => {
 
   test("announces readiness to a live region", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "Touch Explorer", exact: true })).toBeVisible();
-    // useAnnounce defaults to assertive — the mount announcement lands in
-    // AriaLive's sr-only alert region.
-    await expect(page.locator('div[role="alert"].sr-only')).toContainText(
+    // useAnnounce defaults to polite — the mount announcement lands in
+    // AriaLive's sr-only status region.
+    await expect(page.locator('div[role="status"].sr-only')).toContainText(
       "Touch Explorer is ready."
     );
   });

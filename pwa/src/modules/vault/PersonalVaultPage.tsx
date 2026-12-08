@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { PageShell, sectionCard } from "@/components/PageShell";
 import { Button } from "@/components/Button";
 import { useAnnounce } from "@/core/a11y/AriaLive";
+import {
+  formatFilenameForSpeech,
+  normalizeForSpeech,
+} from "@/core/a11y/speechTextNormalizer";
 import { getNextRovingIndex } from "@/core/a11y/rovingFocus";
 import { speechEngine } from "@/core/audio/SpeechEngine";
 import { useSettingsStore } from "@/core/store/settingsStore";
@@ -148,9 +152,11 @@ export default function PersonalVaultPage() {
   );
 
   function speakIfAllowed(text: string) {
-    announce(text, "polite");
+    const clean = normalizeForSpeech(text);
+    if (!clean) return;
+    announce(clean, "polite");
     if (!screenReaderMode) {
-      speechEngine.interrupt(text);
+      speechEngine.interrupt(clean);
     }
   }
 
@@ -162,7 +168,6 @@ export default function PersonalVaultPage() {
     e.preventDefault();
     setActiveTab(targetTab.id);
     tabRefs.current[targetTab.id]?.focus();
-    announce(`${targetTab.label} tab selected.`, "polite");
   }
 
   async function handleAddKnownItem(e: React.FormEvent) {
@@ -335,7 +340,10 @@ export default function PersonalVaultPage() {
     setRestoreFileName(file.name);
     const text = await file.text();
     setRestoreFileText(text);
-    announce(`Loaded backup file ${file.name}. Enter passphrase to restore.`, "polite");
+    announce(
+      `Loaded backup file ${formatFilenameForSpeech(file.name)}. Enter passphrase to restore.`,
+      "polite"
+    );
   }
 
   async function handleRestoreBackup() {
@@ -379,7 +387,7 @@ export default function PersonalVaultPage() {
       title="Personal Vault"
       accent="amber"
       headerRight={
-        <span className="text-xs font-mono text-stone-300">
+        <span aria-hidden="true" className="text-xs font-mono text-stone-300">
           {snapshot.items.length} items · {snapshot.contacts.length} contacts
         </span>
       }
@@ -639,7 +647,7 @@ export default function PersonalVaultPage() {
                         </div>
                       </div>
                       {(item.codes.length > 0 || item.keywords.length > 0) && (
-                        <p className="text-xs text-stone-300 font-mono">
+                        <p aria-hidden="true" className="text-xs text-stone-300 font-mono">
                           {item.codes.length > 0 && `Codes: ${item.codes.join(", ")}`}
                           {item.codes.length > 0 && item.keywords.length > 0 && " · "}
                           {item.keywords.length > 0 &&

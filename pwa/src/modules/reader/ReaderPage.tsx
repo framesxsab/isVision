@@ -253,9 +253,6 @@ export default function ReaderPage() {
 
   // Keyboard navigation shortcuts
   useEffect(() => {
-    announce("Accessible Reader is ready. Enter a URL to read.");
-    speechEngine.speak("Accessible Reader. Enter a URL and tap load to read any webpage accessibly.");
-
     function handleKeyDown(e: KeyboardEvent) {
       // Alt+ArrowLeft/Right = sentence navigation
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -1107,6 +1104,7 @@ export default function ReaderPage() {
               <h2 className="text-2xl font-bold text-white mb-1">{title}</h2>
               {doc?.metadata?.parserPluginName && (
                 <p
+                  aria-hidden="true"
                   data-testid="reader-parser-plugin-badge"
                   className="inline-flex items-center px-2.5 py-0.5 mb-1.5 rounded-full text-xs font-medium bg-sky-950/60 text-sky-200 border border-sky-400/40"
                 >
@@ -1116,7 +1114,7 @@ export default function ReaderPage() {
               {chunks.length > 0 && (
                 <p
                   className="text-xs text-gray-400"
-                  aria-label={`Estimated reading time: ${readingTimeLabel} at ${speechRate.toFixed(1)}x speed`}
+                  aria-hidden="true"
                 >
                   ≈ {readingTimeLabel} read • {doc?.blocks.length ?? chunks.length} structured blocks
                 </p>
@@ -1167,7 +1165,8 @@ export default function ReaderPage() {
               {/* STEM & Reading Preferences Accordion */}
               <details className="bg-gray-900/60 rounded-xl p-3 border border-gray-800 text-xs">
                 <summary className="text-stone-300 font-medium cursor-pointer min-h-touch flex items-center gap-2">
-                  <span>⚙️ Reading & STEM Speech Preferences</span>
+                  <span aria-hidden="true">⚙️</span>
+                  <span>Reading & STEM Speech Preferences</span>
                 </summary>
                 <div className="mt-3 pt-3 border-t border-gray-800 space-y-3">
                   {/* Verbosity */}
@@ -1432,7 +1431,9 @@ export default function ReaderPage() {
                         </p>
                         <p className="text-xs text-stone-300 mt-0.5">
                           Section {savedSection} of {totalBlocks}
-                          {entry.fileExtension ? ` • .${entry.fileExtension}` : ""}
+                          {entry.fileExtension && (
+                            <span aria-hidden="true">{` • .${entry.fileExtension}`}</span>
+                          )}
                           {entry.bookmarks.length > 0 ? ` • ${entry.bookmarks.length} bookmarks` : ""}
                         </p>
                       </div>

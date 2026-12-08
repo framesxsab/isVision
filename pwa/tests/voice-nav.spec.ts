@@ -89,7 +89,7 @@ test.describe("Voice Navigation", () => {
 
     await expect(page.getByText('You said: "open the reader"')).toBeVisible();
 
-    await expect(page.locator('div[role="alert"].sr-only')).toContainText(
+    await expect(page.locator('div[role="status"].sr-only')).toContainText(
       'I heard "open the reader". Open Accessible Reader.'
     );
 

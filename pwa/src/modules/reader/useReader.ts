@@ -271,6 +271,7 @@ export function useReader() {
         sentenceIndexRef.current = sentenceIdx;
         setState((s) => ({ ...s, currentSentenceIndex: sentenceIdx }));
         speechEngine.speak(sentences[sentenceIdx]!, {
+          explicit: true,
           onEnd: () => {
             if (!readingRef.current) return;
             speakSentenceAt(sentenceIdx + 1);
@@ -290,6 +291,7 @@ export function useReader() {
     }
 
     speechEngine.speak(spokenText, {
+      explicit: true,
       onEnd: () => {
         if (!readingRef.current) return;
         blockIndexRef.current++;

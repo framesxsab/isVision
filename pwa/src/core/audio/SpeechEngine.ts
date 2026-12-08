@@ -16,6 +16,8 @@
  * default-priority form are kept as thin wrappers for back-compat.
  */
 
+import { normalizeForSpeech } from "../a11y/speechTextNormalizer";
+
 type SpeechSettings = {
   rate: number;
   pitch: number;
@@ -29,6 +31,7 @@ export type SpeechPriority = "user" | "status";
 
 export interface SpeakOptions {
   priority?: SpeechPriority;
+  explicit?: boolean;
   remember?: boolean;
   onStart?: () => void;
   onEnd?: () => void;
@@ -60,6 +63,7 @@ class SpeechEngineImpl {
   private initialized = false;
   private lastSpokenText: string | null = null;
   private screenReaderMode = false;
+  private explicitSpeechOnly = false;
   // True while a deliberate cancel (stop() / interrupt() / user-priority
   // speak) is in flight. Lets onerror tell "the browser stole audio mid-
   // utterance" apart from "the user told us to stop", so we don't advance
@@ -111,6 +115,19 @@ class SpeechEngineImpl {
     return this.screenReaderMode;
   }
 
+  /**
+   * When enabled, passive `status` announcements never auto-speak; only
+   * explicit user-triggered speech (`explicit: true` or `priority: 'user'`)
+   * is spoken, and `screenReaderMode` always silences all Web Speech TTS.
+   */
+  setExplicitSpeechOnly(enabled: boolean) {
+    this.explicitSpeechOnly = Boolean(enabled);
+  }
+
+  isExplicitSpeechOnly(): boolean {
+    return this.explicitSpeechOnly;
+  }
+
   getSettings(): Readonly<SpeechSettings> {
     return { ...this.settings };
   }
@@ -127,12 +144,24 @@ class SpeechEngineImpl {
    * speaks the new text immediately — same as `interrupt()`.
    */
   speak(text: string, options?: SpeakOptions) {
-    const normalizedText = text.trim();
-    if (normalizedText && options?.remember !== false) {
+    const normalizedText = normalizeForSpeech(text);
+    if (!normalizedText) {
+      return;
+    }
+
+    if (options?.remember !== false) {
       this.lastSpokenText = normalizedText;
     }
 
     if (this.screenReaderMode) {
+      return;
+    }
+
+    if (
+      this.explicitSpeechOnly &&
+      !options?.explicit &&
+      options?.priority !== "user"
+    ) {
       return;
     }
 
@@ -146,7 +175,7 @@ class SpeechEngineImpl {
       this.isSpeaking = false;
     }
 
-    const chunks = this.chunkText(text);
+    const chunks = this.chunkText(normalizedText);
     this.queue.push(
       ...chunks.map((chunk, index) => ({
         text: chunk,

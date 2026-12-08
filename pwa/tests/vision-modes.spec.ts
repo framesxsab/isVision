@@ -63,9 +63,9 @@ test.describe("AI Vision Task-Oriented Modes & Triage", () => {
     await expect(textRadio).toBeChecked();
     await expect(sceneRadio).not.toBeChecked();
 
-    // Announcement in assertive live region
-    const alert = page.getByRole("alert");
-    await expect(alert).toHaveText(/Mode set to Read Text/i);
+    // Announcement in polite live region
+    const status = page.locator('div[role="status"].sr-only');
+    await expect(status).toHaveText(/Mode set to Read Text/i);
   });
 
   test("reveals target object input only when Find Object mode is selected", async ({

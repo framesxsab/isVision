@@ -8,6 +8,7 @@
  */
 
 import { create } from "zustand";
+import { normalizeForSpeech } from "../a11y/speechTextNormalizer";
 import type {
   OcrImageDimensions,
   OcrLineBox,
@@ -31,9 +32,137 @@ interface OcrLayoutSessionState {
   clearLayout: () => void;
 }
 
+/**
+ * Merge fragmented OCR boxes into clean, non-overlapping horizontal reading
+ * lines sorted top-to-bottom, left-to-right, discarding tiny low-confidence
+ * noise boxes.
+ */
+export function mergeOcrLayoutLines(lines: OcrLineBox[]): OcrLineBox[] {
+  const candidates = lines
+    .map((line) => {
+      const cleanText = normalizeForSpeech(line.text);
+      const width = Math.max(0, line.x1 - line.x0);
+      const height = Math.max(0, line.y1 - line.y0);
+      const area = width * height;
+      return { line, cleanText, height, area };
+    })
+    .filter(({ line, cleanText, area }) => {
+      if (!cleanText) return false;
+      if (line.confidence < 25 && area < 0.0004) return false;
+      if (cleanText.length === 1 && !/[A-Za-z0-9]/.test(cleanText)) return false;
+      return true;
+    })
+    .sort((a, b) => a.line.y0 - b.line.y0 || a.line.x0 - b.line.x0);
+
+  if (candidates.length === 0) return [];
+
+  interface LineGroup {
+    items: typeof candidates;
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+    centerY: number;
+  }
+
+  const groups: LineGroup[] = [];
+
+  for (const item of candidates) {
+    const itemCenterY = (item.line.y0 + item.line.y1) / 2;
+    const itemHeight = Math.max(0.001, item.height);
+
+    let matchedGroup: LineGroup | null = null;
+    for (const group of groups) {
+      const groupHeight = Math.max(0.001, group.y1 - group.y0);
+      const overlapY =
+        Math.min(item.line.y1, group.y1) - Math.max(item.line.y0, group.y0);
+      const minHeight = Math.min(itemHeight, groupHeight);
+      const hasVerticalOverlap = overlapY >= 0.5 * minHeight;
+      const closeCenters = Math.abs(itemCenterY - group.centerY) <= 0.025;
+      const horizontalGap = Math.max(
+        0,
+        item.line.x0 - group.x1,
+        group.x0 - item.line.x1
+      );
+
+      if ((hasVerticalOverlap || closeCenters) && horizontalGap <= 0.06) {
+        matchedGroup = group;
+        break;
+      }
+    }
+
+    if (matchedGroup) {
+      matchedGroup.items.push(item);
+      matchedGroup.x0 = Math.min(matchedGroup.x0, item.line.x0);
+      matchedGroup.x1 = Math.max(matchedGroup.x1, item.line.x1);
+      matchedGroup.y0 = Math.min(matchedGroup.y0, item.line.y0);
+      matchedGroup.y1 = Math.max(matchedGroup.y1, item.line.y1);
+      matchedGroup.centerY = (matchedGroup.y0 + matchedGroup.y1) / 2;
+    } else {
+      groups.push({
+        items: [item],
+        x0: item.line.x0,
+        x1: item.line.x1,
+        y0: item.line.y0,
+        y1: item.line.y1,
+        centerY: itemCenterY,
+      });
+    }
+  }
+
+  const merged: OcrLineBox[] = groups.map((group, idx) => {
+    const sortedItems = [...group.items].sort((a, b) => a.line.x0 - b.line.x0);
+    const first = sortedItems[0]!.line;
+    const text = normalizeForSpeech(sortedItems.map((i) => i.cleanText).join(" "));
+    const x0 = Math.min(...sortedItems.map((i) => i.line.x0));
+    const y0 = Math.min(...sortedItems.map((i) => i.line.y0));
+    const x1 = Math.max(...sortedItems.map((i) => i.line.x1));
+    const y1 = Math.max(...sortedItems.map((i) => i.line.y1));
+    const avgConfidence = Math.round(
+      sortedItems.reduce((sum, i) => sum + i.line.confidence, 0) /
+        sortedItems.length
+    );
+
+    return {
+      id: first.id || `ocr-line-${idx}`,
+      blockIndex: first.blockIndex,
+      lineIndex: idx,
+      x0,
+      y0,
+      x1,
+      y1,
+      text,
+      confidence: avgConfidence,
+      words: sortedItems.flatMap((i) => i.line.words),
+    };
+  });
+
+  merged.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+
+  for (let i = 1; i < merged.length; i++) {
+    const prev = merged[i - 1]!;
+    const cur = merged[i]!;
+    const prevCenterY = (prev.y0 + prev.y1) / 2;
+    const curCenterY = (cur.y0 + cur.y1) / 2;
+    if (Math.abs(curCenterY - prevCenterY) > 0.025 && cur.y0 < prev.y1 + 0.002) {
+      const clampedY0 = Math.min(0.99, Number((prev.y1 + 0.002).toFixed(4)));
+      if (clampedY0 < cur.y1) {
+        cur.y0 = clampedY0;
+      }
+    }
+  }
+
+  return merged;
+}
+
 export const useOcrLayoutStore = create<OcrLayoutSessionState>()((set) => ({
   activeLayout: null,
-  setActiveLayout: (layout) => set({ activeLayout: layout }),
+  setActiveLayout: (layout) =>
+    set({
+      activeLayout: layout
+        ? { ...layout, lines: mergeOcrLayoutLines(layout.lines) }
+        : null,
+    }),
   clearLayout: () => set({ activeLayout: null }),
 }));
 
