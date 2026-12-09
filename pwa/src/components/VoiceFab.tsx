@@ -123,11 +123,12 @@ export function VoiceFab() {
 
   return (
     <div
-      className="fixed right-4 sm:right-6 lg:right-8 z-50 pointer-events-none"
-      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + var(--voice-fab-bottom, 5.5rem))" }}
+      className="fixed right-3 lg:right-8 z-50 pointer-events-none"
+      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + var(--voice-fab-bottom, 5.75rem))" }}
     >
       <button
         type="button"
+        data-testid="voice-fab"
         onClick={isListening ? handleStop : handleClick}
         aria-label={
           isListening
@@ -137,7 +138,7 @@ export function VoiceFab() {
         className={`
           pointer-events-auto group relative
           flex items-center justify-center
-          w-14 h-14
+          w-12 h-12 lg:w-14 lg:h-14
           rounded-full
           shadow-[0_8px_24px_-8px_rgba(0,0,0,0.75)]
           transition-colors duration-150

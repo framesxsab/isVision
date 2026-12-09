@@ -90,16 +90,23 @@ export interface StructuredExtractionResult {
 
 const LOW_OCR_CONFIDENCE_THRESHOLD = 80;
 
-const STRENGTH_RE = /\b(\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|mL|IU|%|units?)(?:\s*\/\s*\d*\s*(?:mg|ml|mL))?)\b/i;
-const RX_RE = /\b(?:Rx|Prescription|Script)\s*(?:No\.?|Number|#|:)?\s*([A-Z0-9-]{4,})\b/i;
+const STRENGTH_RE =
+  /\b(\d+(?:\.\d+)?\s*(?:mg|mcg|ug|mL|ml|IU)(?:\s*\/\s*\d*(?:\.\d+)?\s*(?:mg|mcg|mL|ml))?)\b/i;
+const DOSAGE_FORM_RE =
+  /\b(?:tablets?|capsules?|caplets?|softgels?|inhalers?|suspensions?|chewables?|syrups?|drops|puffs?|lozenges?|ointments?|creams?|patches?)\b/i;
+const RX_RE = /\b(?:Rx|Prescription)\s*(?:No\.?|Number|#|:)?\s*#?\s*([A-Z0-9-]{4,})\b/i;
 const EXPIRY_RE =
   /\b(?:Exp(?:iry|ires|iration)?|Discard(?:\s+after|\s+by)?|Use\s+by|Best\s+before)\s*[:#-]?\s*([A-Za-z0-9/\-., ]{4,24})/i;
 const REFILL_RE =
   /\bRefills?\s*[:#-]?\s*((?:\d+\s*(?:remaining|left|authorized)?)|no\s+refills?|none|0)\b/i;
 const DOSAGE_VERB_RE =
-  /\b(take|apply|inhale|instill|inject|chew|dissolve|swallow|by mouth|orally|once daily|twice daily|three times daily|every\s+\d+\s+hours?|at bedtime|with food)\b/i;
+  /\b(?:(?:take|chew|swallow|dissolve|inhale|instill|inject|apply)\s+(?:\d+(?:\.\d+)?|one|two|half)\s+(?:tablet|capsule|caplet|pill|drop|puff|spray|mL|ml|mg|tsp|tbsp|teaspoon|tablespoon|scoop|patch|dose)s?|by\s+mouth|orally|once\s+daily|twice\s+daily|three\s+times\s+daily|every\s+\d+\s+hours?|at\s+bedtime|with\s+(?:food|meals)|as\s+directed)\b/i;
 const WARNING_LINE_RE =
   /^(?:warning|caution|important|alert|side effects?)\s*[:!-]|(?:\b(?:do not|may cause|avoid|keep out of reach|seek medical|discontinue)\b)/i;
+const PHARMACY_CONTEXT_RE =
+  /\b(?:pharmacy|pharmacist|prescriber|dispensed|refills?|prescription|\brx\b)\b/i;
+const TECHNICAL_DOC_SIGNAL_RE =
+  /\b(?:json|sqlite|sql|schemas?|transactions?|apis?|endpoints?|commits?|git|github|branches?|markdown|typescript|javascript|python|rust|docker|kubernetes|backend|frontend|databases?|migrations?|refactors?|repositor(?:y|ies)|cli|sdk|npm|cargo|https?|webhooks?|payloads?|middleware|protobuf|regex|ast|compilers?|vite|playwright|vitest|benchmarks?|handoff|architecture|deploy(?:ment)?|pipelines?)\b/gi;
 
 const FOLLOW_UP_RE =
   /\b(?:follow[- ]?up|appointment|next\s+visit|return\s+visit|scheduled(?:\s+for)?)\b[^\n]*?((?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(?:\d{4}-\d{2}-\d{2})|(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{2,4}))/i;
@@ -232,12 +239,35 @@ function extractMedication(lines: string[]): {
   let expiryDate: string | undefined;
   let rxNumber: string | undefined;
   let refills: string | undefined;
+  let hasPharmacyContext = false;
+  let hasDosageForm = false;
+  let hasCodeFence = false;
+  const uniqueTechTerms = new Set<string>();
   const dosageInstructions: string[] = [];
   const warnings: string[] = [];
 
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
+
+    if (line.startsWith("```")) {
+      hasCodeFence = true;
+    }
+
+    if (PHARMACY_CONTEXT_RE.test(line)) {
+      hasPharmacyContext = true;
+    }
+
+    if (DOSAGE_FORM_RE.test(line)) {
+      hasDosageForm = true;
+    }
+
+    const techMatches = line.match(TECHNICAL_DOC_SIGNAL_RE);
+    if (techMatches) {
+      for (const term of techMatches) {
+        uniqueTechTerms.add(term.toLowerCase());
+      }
+    }
 
     if (!rxNumber) {
       const rxMatch = line.match(RX_RE);
@@ -288,13 +318,29 @@ function extractMedication(lines: string[]): {
     }
   }
 
+  const isTechnicalDocument =
+    (uniqueTechTerms.size >= 3 || hasCodeFence) && !rxNumber && !hasPharmacyContext;
+
+  const hasCoOccurringClinicalEvidence =
+    (Boolean(rxNumber) &&
+      (Boolean(strength) ||
+        dosageInstructions.length > 0 ||
+        hasPharmacyContext ||
+        Boolean(refills))) ||
+    (Boolean(strength) &&
+      (dosageInstructions.length > 0 || hasDosageForm || hasPharmacyContext)) ||
+    (hasPharmacyContext &&
+      (dosageInstructions.length > 0 || Boolean(expiryDate) || Boolean(refills)));
+
   let score = 0;
-  if (rxNumber) score += 2;
-  if (strength) score += 2;
-  if (dosageInstructions.length > 0) score += 2;
-  if (expiryDate) score += 1;
-  if (refills) score += 1;
-  if (warnings.length > 0) score += 1;
+  if (!isTechnicalDocument && hasCoOccurringClinicalEvidence) {
+    if (rxNumber) score += 2;
+    if (strength) score += 2;
+    if (dosageInstructions.length > 0) score += 2;
+    if (expiryDate) score += 1;
+    if (refills) score += 1;
+    if (warnings.length > 0) score += 1;
+  }
 
   return {
     data: {
@@ -636,8 +682,13 @@ export function extractHighStakesFromDocument(
   options?: { ocrConfidence?: number }
 ): StructuredExtractionResult {
   const rawLines: string[] = [];
+  let hasCodeBlocks = false;
   for (const block of doc.blocks) {
     if (block.metadata?.highStakesHighlights === true) continue;
+    if (block.type === "code" || block.type === "terminal_output") {
+      hasCodeBlocks = true;
+      continue;
+    }
     if (block.type === "table" && block.structure?.rows) {
       for (const row of block.structure.rows) {
         if (row.length > 0) {
@@ -652,7 +703,21 @@ export function extractHighStakesFromDocument(
       rawLines.push(block.text);
     }
   }
-  return extractHighStakesSummary(rawLines.join("\n"), options);
+  const joined = rawLines.join("\n");
+  if (hasCodeBlocks && !PHARMACY_CONTEXT_RE.test(joined) && !RX_RE.test(joined)) {
+    const result = extractHighStakesSummary(joined, options);
+    if (result.kind === "medication") {
+      return {
+        kind: "none",
+        title: "No High-Stakes Structure Detected",
+        highlights: [],
+        summaryLines: [],
+        lowConfidenceWarning: result.lowConfidenceWarning,
+      };
+    }
+    return result;
+  }
+  return extractHighStakesSummary(joined, options);
 }
 
 /**
@@ -701,14 +766,25 @@ export function prependKeyHighlightsToDocument(
     metadata: metaTag,
   });
 
+  const warningHighlights = extraction.highlights.filter((h) => h.flag === "warning");
+  const otherHighlights = extraction.highlights.filter((h) => h.flag !== "warning");
+  const cappedWarnings = warningHighlights.slice(0, 3);
+  const pinnedItems = [
+    ...cappedWarnings.map((h) => `${h.label}: ${h.value}`),
+    ...(warningHighlights.length > 3
+      ? [`+${warningHighlights.length - 3} more warnings in document`]
+      : []),
+    ...otherHighlights.map((h) => `${h.label}: ${h.value}`),
+  ];
+
   prepended.push({
     id: generateBlockId("list"),
     type: "list",
-    text: extraction.summaryLines.join("; "),
+    text: pinnedItems.join("; "),
     source: "High-Stakes Extractor",
     structure: {
       ordered: false,
-      items: extraction.summaryLines,
+      items: pinnedItems,
     },
     metadata: metaTag,
   });

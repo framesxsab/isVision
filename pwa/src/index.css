@@ -33,12 +33,13 @@
   :root {
     --kiosk-bar-height: 0px;
     --sticky-header-height: 76px;
-    --bottom-nav-height: 112px;
-    --bottom-nav-offset: 12px;
-    --voice-fab-bottom: 5.5rem;
-    --bottom-above-nav-offset: 5.25rem;
-    --pb-nav-height: 9.5rem;
-    --pb-nav-action-height: 11.5rem;
+    --bottom-nav-height: 78px;
+    --reader-transport-height: 92px;
+    --bottom-nav-offset: 0px;
+    --voice-fab-bottom: calc(var(--bottom-nav-height, 78px) + 14px);
+    --bottom-above-nav-offset: var(--bottom-nav-height, 78px);
+    --pb-nav-height: calc(var(--bottom-nav-height, 78px) + 2.5rem);
+    --pb-nav-action-height: calc(var(--bottom-nav-height, 78px) + 6rem);
 
     --surface-0-rgb: 10 13 18;        /* #0a0d12 */
     --surface-1-rgb: 18 24 33;        /* #121821 */
@@ -72,6 +73,12 @@
 
   html.kiosk-active {
     --kiosk-bar-height: 64px;
+  }
+
+  html.reader-transport-active {
+    --voice-fab-bottom: calc(
+      var(--reader-transport-height, 92px) + var(--bottom-nav-height, 78px) + 14px
+    );
   }
 
   body {
@@ -192,12 +199,13 @@
 @media (max-height: 520px) {
   :root {
     --sticky-header-height: 64px;
-    --bottom-nav-height: 76px;
-    --bottom-nav-offset: 4px;
-    --voice-fab-bottom: 4.5rem;
-    --bottom-above-nav-offset: 4.25rem;
-    --pb-nav-height: 8.5rem;
-    --pb-nav-action-height: 10rem;
+    --bottom-nav-height: 64px;
+    --reader-transport-height: 84px;
+    --bottom-nav-offset: 0px;
+    --voice-fab-bottom: calc(var(--bottom-nav-height, 64px) + 10px);
+    --bottom-above-nav-offset: var(--bottom-nav-height, 64px);
+    --pb-nav-height: calc(var(--bottom-nav-height, 64px) + 2rem);
+    --pb-nav-action-height: calc(var(--bottom-nav-height, 64px) + 5rem);
   }
 
   .sticky-header-inner {
@@ -209,6 +217,34 @@
     padding-top: 0.25rem;
     padding-bottom: 0.25rem;
   }
+}
+
+@media (max-width: 559px) {
+  .tabbar-item-btn,
+  .tabbar-more-btn {
+    flex-direction: column;
+    gap: 2px;
+    padding: 0.35rem 0.375rem;
+    font-size: 0.72rem;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+}
+
+.reader-block {
+  scroll-margin-top: calc(
+    var(--kiosk-bar-height, 0px) + var(--sticky-header-height, 76px) + 24px
+  );
+  scroll-margin-bottom: calc(
+    var(--reader-transport-height, 92px) + var(--bottom-nav-height, 108px) + 24px
+  );
+}
+
+html.high-contrast .reader-block-active,
+.high-contrast .reader-block-active {
+  border: 3px solid #ffff00 !important;
+  background-color: #141400 !important;
+  box-shadow: 0 0 0 2px #000000 !important;
 }
 
 .high-contrast *:focus-visible {

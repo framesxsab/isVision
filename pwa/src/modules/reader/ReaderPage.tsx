@@ -107,6 +107,10 @@ export default function ReaderPage() {
   const [ocrProgressText, setOcrProgressText] = useState("");
   const [ocrProgress, setOcrProgress] = useState<{ page: number; total: number } | null>(null);
   const ocrAbortRef = useRef<AbortController | null>(null);
+  const transportBarRef = useRef<HTMLDivElement | null>(null);
+  const prevDocCreatedAtRef = useRef<number | null>(null);
+  const prevBlockIndexRef = useRef<number>(0);
+  const prevIsReadingRef = useRef<boolean>(false);
   const announce = useAnnounce();
 
   const fontSize = useSettingsStore((s) => s.fontSize);
@@ -116,6 +120,7 @@ export default function ReaderPage() {
   const speechRateRef = useRef(speechRate);
   speechRateRef.current = speechRate;
   const [clinicalSummaryOpen, setClinicalSummaryOpen] = useState(false);
+  const [highStakesDismissed, setHighStakesDismissed] = useState(false);
 
   const {
     url,
@@ -133,6 +138,7 @@ export default function ReaderPage() {
     codeSpeechMode,
     isReading,
     isPaused,
+    screenReaderSpeechBlocked,
     isLoading,
     error,
     sentenceMode,
@@ -150,6 +156,7 @@ export default function ReaderPage() {
     loadDocument,
     clearDocument,
     play,
+    playWithBuiltInVoice,
     pause,
     togglePlayPause,
     nextBlock,
@@ -220,6 +227,7 @@ export default function ReaderPage() {
       setOcrProgressText("");
       setOcrProgress(null);
       setClinicalSummaryOpen(false);
+      setHighStakesDismissed(false);
     }
     window.addEventListener(KIOSK_WIPE_EVENT, handleKioskWipe);
     return () => window.removeEventListener(KIOSK_WIPE_EVENT, handleKioskWipe);
@@ -858,10 +866,81 @@ export default function ReaderPage() {
   );
 
   useEffect(() => {
+    setHighStakesDismissed(false);
     setClinicalSummaryOpen(
       Boolean(highStakesExtraction && highStakesExtraction.kind !== "none")
     );
   }, [doc?.metadata.createdAt, highStakesExtraction?.kind]);
+
+  // Keep active block centered & unobscured above the stacked bottom chrome when playback starts or advances
+  useEffect(() => {
+    const docId = doc?.metadata.createdAt ?? null;
+    const isSameDoc = docId !== null && docId === prevDocCreatedAtRef.current;
+    const startedReading = isReading && !prevIsReadingRef.current;
+    const blockAdvanced = isSameDoc && currentBlockIndex !== prevBlockIndexRef.current;
+
+    prevDocCreatedAtRef.current = docId;
+    prevBlockIndexRef.current = currentBlockIndex;
+    prevIsReadingRef.current = isReading;
+
+    if (!doc || (!startedReading && !blockAdvanced)) return;
+    const activeBlock = doc.blocks[currentBlockIndex];
+    if (!activeBlock?.id) return;
+
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById(activeBlock.id);
+      if (!el) return;
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({
+        block: "center",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [doc, currentBlockIndex, isReading]);
+
+  // Measure Reader transport bar height & keep VoiceFab lifted cleanly above it
+  const hasTransportBar = chunks.length > 0;
+  useEffect(() => {
+    if (!hasTransportBar) {
+      document.documentElement.classList.remove("reader-transport-active");
+      return;
+    }
+
+    document.documentElement.classList.add("reader-transport-active");
+    const el = transportBarRef.current;
+    if (!el) {
+      return () => {
+        document.documentElement.classList.remove("reader-transport-active");
+      };
+    }
+
+    const updateHeight = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height > 0) {
+        document.documentElement.style.setProperty(
+          "--reader-transport-height",
+          `${height}px`
+        );
+      }
+    };
+    updateHeight();
+
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => updateHeight())
+        : null;
+    observer?.observe(el);
+
+    return () => {
+      observer?.disconnect();
+      document.documentElement.classList.remove("reader-transport-active");
+    };
+  }, [hasTransportBar]);
 
   const handleTogglePinHighlights = useCallback(() => {
     if (!doc || !highStakesExtraction || highStakesExtraction.kind === "none") return;
@@ -1123,7 +1202,17 @@ export default function ReaderPage() {
       )}
 
       {/* Main Content Area (Natural Page Scroll) */}
-      <div className="flex-1 px-4 sm:px-6 py-6">
+      <div
+        className="flex-1 px-4 sm:px-6 py-6"
+        style={
+          chunks.length > 0
+            ? {
+                paddingBottom:
+                  "calc(var(--reader-transport-height, 92px) + var(--bottom-nav-height, 108px) + 2rem)",
+              }
+            : undefined
+        }
+      >
         <div className="max-w-3xl mx-auto">
           {title && (
             <div className="mb-4 pb-3 border-b border-surface-border">
@@ -1270,17 +1359,29 @@ export default function ReaderPage() {
                 </div>
               </details>
 
-              {doc && highStakesExtraction && (
-                <HighStakesSummaryPanel
-                  extraction={highStakesExtraction}
-                  title={title || doc.metadata.title}
-                  isOpen={clinicalSummaryOpen}
-                  onToggle={() => setClinicalSummaryOpen((open) => !open)}
-                  showHighlightsPinnedToggle
-                  highlightsPinned={highlightsPinned}
-                  onTogglePinHighlights={handleTogglePinHighlights}
-                />
-              )}
+              {doc &&
+                highStakesExtraction &&
+                highStakesExtraction.kind !== "none" &&
+                !highStakesDismissed && (
+                  <HighStakesSummaryPanel
+                    extraction={highStakesExtraction}
+                    title={title || doc.metadata.title}
+                    isOpen={clinicalSummaryOpen}
+                    onToggle={() => setClinicalSummaryOpen((open) => !open)}
+                    showHighlightsPinnedToggle
+                    highlightsPinned={highlightsPinned}
+                    onTogglePinHighlights={handleTogglePinHighlights}
+                    onDismiss={() => {
+                      setHighStakesDismissed(true);
+                      setClinicalSummaryOpen(false);
+                      if (highlightsPinned) {
+                        const stripped = stripKeyHighlightsFromDocument(doc);
+                        loadDocument(stripped, url);
+                      }
+                      announce("High-stakes summary dismissed.", "polite");
+                    }}
+                  />
+                )}
             </div>
           )}
 
@@ -1497,10 +1598,37 @@ export default function ReaderPage() {
         </div>
       </div>
 
-      {/* Floating Sticky Reading Controls - Slim & Focused */}
+      {/* Fixed Flush Reading Transport Bar - Zero Gap Above Bottom Nav */}
       {chunks.length > 0 && (
-        <div className="sticky bottom-above-nav bg-surface-0 border-t border-surface-border px-4 sm:px-6 py-2.5 z-20">
+        <div
+          ref={transportBarRef}
+          data-testid="reader-transport-bar"
+          className="fixed left-0 right-0 z-30 bg-surface-0 border-t border-surface-border px-4 sm:px-6 py-2.5 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.75)]"
+          style={{
+            bottom: "var(--bottom-nav-height, 78px)",
+          }}
+        >
           <div className="max-w-3xl mx-auto space-y-2">
+            {screenReaderSpeechBlocked && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="reader-sr-muted-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-950/50 px-3 py-2 text-xs text-amber-100"
+              >
+                <span>
+                  Screen Reader Mode is muting built-in voice so your screen reader does not overlap.
+                </span>
+                <button
+                  type="button"
+                  onClick={playWithBuiltInVoice}
+                  data-testid="reader-override-sr-play"
+                  className="min-h-touch px-3 py-1.5 rounded-lg font-semibold bg-primary-800 hover:bg-primary-700 text-white border border-primary-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                >
+                  Play with Built-in Voice
+                </button>
+              </div>
+            )}
             {/* Contextual Technical Controls: Code Lines (only when code block is active) */}
             {isCodeActive && (
               <div

@@ -58,8 +58,12 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
   }, [onSelectBlock, blockIndex]);
 
   const activeClass = isActive
-    ? "ring-2 ring-primary-400 bg-surface-2/40 rounded-xl transition-colors"
-    : "";
+    ? "reader-block reader-block-active border-l-4 border-l-amber-400 ring-2 ring-amber-400/90 bg-amber-500/10 rounded-xl transition-colors"
+    : "reader-block";
+  const blockDataAttrs = {
+    "data-reader-block": "true",
+    "data-reader-active": isActive ? "true" : "false",
+  } as const;
 
   switch (block.type) {
     case "heading": {
@@ -77,6 +81,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`group py-1 px-2 my-1 cursor-pointer ${activeClass}`}
           onClick={handleSelect}
           data-testid={`heading-block-${level}`}
@@ -102,6 +107,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-4 rounded-xl border border-surface-border bg-surface-0 p-3.5 overflow-hidden cursor-pointer ${activeClass}`}
           onClick={handleSelect}
           data-testid="code-block"
@@ -155,6 +161,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-4 rounded-xl border border-surface-border bg-surface-0 p-4 font-mono text-[0.85em] text-emerald-300 overflow-hidden cursor-pointer ${activeClass}`}
           onClick={handleSelect}
           data-testid="terminal-block"
@@ -187,6 +194,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-4 rounded-xl border border-surface-border bg-surface-1 p-3 overflow-x-auto cursor-pointer ${activeClass}`}
           onClick={handleSelect}
           data-testid="table-block"
@@ -261,6 +269,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-3 p-4 rounded-xl border border-surface-border bg-surface-2 text-center cursor-pointer ${activeClass}`}
           onClick={handleSelect}
           data-testid="math-block"
@@ -314,6 +323,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           role="alert"
           className={`my-3 p-4 rounded-xl border-l-4 border-amber-400 bg-amber-950/35 text-amber-100 cursor-pointer ${activeClass}`}
           onClick={handleSelect}
@@ -335,6 +345,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-3 py-1 px-2 cursor-pointer ${activeClass}`}
           onClick={handleSelect}
         >
@@ -357,6 +368,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-3 py-1 px-2 cursor-pointer ${activeClass}`}
           onClick={handleSelect}
         >
@@ -371,6 +383,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-2 p-3 rounded-xl border border-surface-border bg-surface-2 text-stone-200 flex items-center gap-2 cursor-pointer ${activeClass}`}
           onClick={handleSelect}
         >
@@ -386,6 +399,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-3 p-3.5 rounded-xl border border-surface-border bg-surface-2 text-stone-200 cursor-pointer ${activeClass}`}
           onClick={handleSelect}
         >
@@ -402,6 +416,7 @@ export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRender
       return (
         <div
           id={block.id}
+          {...blockDataAttrs}
           className={`my-2.5 py-1 px-2 cursor-pointer ${activeClass}`}
           onClick={handleSelect}
           data-testid="paragraph-block"

@@ -92,7 +92,7 @@ export default function HomePage() {
   const { canInstall, install } = useInstallPrompt();
 
   return (
-    <div className="min-h-screen max-w-3xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 pb-nav-action space-y-8">
+    <div className="min-h-screen max-w-3xl mx-auto pl-4 pr-[4.75rem] sm:pl-6 lg:px-6 pt-8 sm:pt-10 pb-nav-action space-y-8">
       {/* Header */}
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
@@ -152,11 +152,12 @@ export default function HomePage() {
           Daily tools
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
           {DAILY_ACTIONS.map((item) => (
             <button
               key={item.id}
               type="button"
+              data-testid={`home-action-${item.id}`}
               onClick={() => navigate(item.path)}
               aria-label={`${item.title}. ${item.description}`}
               className="group min-h-[124px] w-full text-left rounded-2xl bg-surface-1 border border-surface-border hover:border-amber-400/50 hover:bg-surface-2 p-5 transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"

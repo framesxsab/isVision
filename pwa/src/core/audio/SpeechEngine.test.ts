@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSpeechEngineForTest } from "./SpeechEngine";
+import { speakReaderUtterance } from "../../modules/reader/readerSpeech";
 
 // Minimal fake of SpeechSynthesisUtterance — captures the text and exposes
 // the lifecycle hooks so tests can drive the queue forward manually.
@@ -371,6 +372,148 @@ describe("SpeechEngine", () => {
       expect(synth.speak).toHaveBeenCalledTimes(1);
       expect(getUtterance(synth, 0).text).toBe("back online");
       expect(engine.speaking).toBe(true);
+    });
+
+    it("honors allowInScreenReaderMode override without leaving silent state stuck", () => {
+      const synth = makeSynth();
+      stubSpeech(synth);
+      const engine = createSpeechEngineForTest();
+
+      engine.setScreenReaderMode(true);
+      expect(engine.speak("blocked by default", { explicit: true, priority: "user" })).toBe(false);
+      expect(synth.speak).not.toHaveBeenCalled();
+
+      expect(
+        engine.speak("explicit override", {
+          explicit: true,
+          priority: "user",
+          allowInScreenReaderMode: true,
+        })
+      ).toBe(true);
+      expect(synth.speak).toHaveBeenCalledTimes(1);
+      expect(getUtterance(synth, 0).text).toBe("explicit override");
+    });
+  });
+
+  describe("v1.1.1 Playback Reliability & Reader Handoff", () => {
+    it("allows explicit user-priority playback under explicitSpeechOnly while dropping passive status", () => {
+      const synth = makeSynth();
+      stubSpeech(synth);
+      const engine = createSpeechEngineForTest();
+      engine.setExplicitSpeechOnly(true);
+
+      expect(engine.speak("passive status", { priority: "status" })).toBe(false);
+      expect(synth.speak).not.toHaveBeenCalled();
+
+      expect(
+        engine.speak("Section 1 content", { explicit: true, priority: "user" })
+      ).toBe(true);
+      expect(synth.speak).toHaveBeenCalledTimes(1);
+      expect(getUtterance(synth, 0).text).toBe("Section 1 content");
+    });
+
+    it("waits micro-delay on cancel()->speak() when synth is active and ignores stale callbacks", () => {
+      vi.useFakeTimers();
+      try {
+        const synth = makeSynth() as FakeSynth & { speaking: boolean; pending: boolean };
+        synth.speaking = true;
+        synth.pending = false;
+        stubSpeech(synth);
+        const engine = createSpeechEngineForTest();
+
+        const staleEnd = vi.fn();
+        const staleError = vi.fn();
+        engine.speak("greeting announcement", {
+          explicit: true,
+          onEnd: staleEnd,
+          onError: staleError,
+        });
+        const firstUtterance = getUtterance(synth, 0);
+
+        // User triggers Play right after greeting while synth.speaking is true
+        const playEnd = vi.fn();
+        engine.speak("Section 1 body", {
+          explicit: true,
+          priority: "user",
+          onEnd: playEnd,
+        });
+
+        expect(synth.cancel).toHaveBeenCalledTimes(1);
+        // Should not call speak synchronously while Chromium cancel() settles
+        expect(synth.speak).toHaveBeenCalledTimes(1);
+
+        // Late stale error/end from cancelled utterance must be ignored
+        firstUtterance.onerror?.({ error: "interrupted" });
+        firstUtterance.onend?.();
+        expect(staleEnd).not.toHaveBeenCalled();
+        expect(staleError).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(45);
+        expect(synth.speak).toHaveBeenCalledTimes(2);
+        expect(getUtterance(synth, 1).text).toBe("Section 1 body");
+
+        getUtterance(synth, 1).onend?.();
+        expect(playEnd).toHaveBeenCalledTimes(1);
+        expect(engine.speaking).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("advances sequential Reader blocks cleanly when onEnd triggers next block", () => {
+      const synth = makeSynth();
+      stubSpeech(synth);
+      const engine = createSpeechEngineForTest();
+      engine.setExplicitSpeechOnly(true);
+
+      const blocks = ["Section 1", "Section 2", "Section 3"];
+      let idx = 0;
+      const playNext = () => {
+        if (idx >= blocks.length) return;
+        const text = blocks[idx++]!;
+        speakReaderUtterance(engine, text, {
+          onEnd: () => {
+            playNext();
+          },
+        });
+      };
+
+      playNext();
+      expect(synth.speak).toHaveBeenCalledTimes(1);
+      expect(getUtterance(synth, 0).text).toBe("Section 1");
+
+      getUtterance(synth, 0).onend?.();
+      expect(synth.speak).toHaveBeenCalledTimes(2);
+      expect(getUtterance(synth, 1).text).toBe("Section 2");
+
+      getUtterance(synth, 1).onend?.();
+      expect(synth.speak).toHaveBeenCalledTimes(3);
+      expect(getUtterance(synth, 2).text).toBe("Section 3");
+
+      getUtterance(synth, 2).onend?.();
+      expect(engine.speaking).toBe(false);
+    });
+
+    it("speakReaderUtterance reports screen_reader_blocked instead of pretending to play", () => {
+      const synth = makeSynth();
+      stubSpeech(synth);
+      const engine = createSpeechEngineForTest();
+      engine.setScreenReaderMode(true);
+
+      expect(speakReaderUtterance(engine, "Paragraph 1", {})).toBe(
+        "screen_reader_blocked"
+      );
+      expect(synth.speak).not.toHaveBeenCalled();
+
+      expect(
+        speakReaderUtterance(
+          engine,
+          "Paragraph 1",
+          {},
+          { allowInScreenReaderMode: true }
+        )
+      ).toBe("spoken");
+      expect(synth.speak).toHaveBeenCalledTimes(1);
     });
   });
 });

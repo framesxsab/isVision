@@ -6,7 +6,7 @@
  * one-click export to `.brf` (NABCC Braille Ready Format) or clean plain text.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   downloadStructuredSummaryText,
   exportStructuredSummaryToBrf,
@@ -27,6 +27,7 @@ interface HighStakesSummaryPanelProps {
   showHighlightsPinnedToggle?: boolean;
   highlightsPinned?: boolean;
   onTogglePinHighlights?: () => void;
+  onDismiss?: () => void;
 }
 
 const KIND_BADGE_LABELS: Record<HighStakesDocumentKind, string> = {
@@ -44,12 +45,37 @@ export function HighStakesSummaryPanel({
   showHighlightsPinnedToggle = false,
   highlightsPinned = false,
   onTogglePinHighlights,
+  onDismiss,
 }: HighStakesSummaryPanelProps) {
   const announce = useAnnounce();
   const [exportStatus, setExportStatus] = useState("");
+  const [showAllWarnings, setShowAllWarnings] = useState(false);
+  const [localDismissed, setLocalDismissed] = useState(false);
+
+  useEffect(() => {
+    setShowAllWarnings(false);
+    setLocalDismissed(false);
+  }, [extraction.kind, extraction.highlights.length, extraction.title]);
+
+  if (localDismissed) {
+    return null;
+  }
 
   const hasHighlights = extraction.kind !== "none" && extraction.highlights.length > 0;
   const badgeLabel = KIND_BADGE_LABELS[extraction.kind];
+  const warningHighlights = extraction.highlights.filter((h) => h.flag === "warning");
+  const otherHighlights = extraction.highlights.filter((h) => h.flag !== "warning");
+  const hiddenWarningCount = Math.max(0, warningHighlights.length - 3);
+  const visibleWarnings = showAllWarnings
+    ? warningHighlights
+    : warningHighlights.slice(0, 3);
+  const visibleHighlights = [...visibleWarnings, ...otherHighlights];
+
+  const handleDismiss = () => {
+    setLocalDismissed(true);
+    announce("High-stakes summary dismissed.", "polite");
+    onDismiss?.();
+  };
 
   const handleExportBrf = () => {
     const result = exportStructuredSummaryToBrf(extraction, {
@@ -119,21 +145,41 @@ export function HighStakesSummaryPanel({
           </span>
         </button>
 
-        {showHighlightsPinnedToggle && hasHighlights && onTogglePinHighlights && (
-          <button
-            type="button"
-            onClick={onTogglePinHighlights}
-            aria-pressed={highlightsPinned}
-            data-testid="pin-highlights-toggle"
-            className={`min-h-touch px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
-              highlightsPinned
-                ? "bg-primary-800 border-primary-400 text-white"
-                : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
-            }`}
-          >
-            {highlightsPinned ? "Highlights Pinned at Top" : "Pin Key Highlights to Top"}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {showHighlightsPinnedToggle && hasHighlights && onTogglePinHighlights && (
+            <button
+              type="button"
+              onClick={onTogglePinHighlights}
+              aria-pressed={highlightsPinned}
+              data-testid="pin-highlights-toggle"
+              className={`min-h-touch px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
+                highlightsPinned
+                  ? "bg-primary-800 border-primary-400 text-white"
+                  : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
+              }`}
+            >
+              {highlightsPinned ? "Highlights Pinned at Top" : "Pin Key Highlights to Top"}
+            </button>
+          )}
+
+          {hasHighlights && (
+            <button
+              type="button"
+              onClick={handleDismiss}
+              data-testid="high-stakes-dismiss"
+              aria-label={
+                extraction.kind === "medication" || extraction.kind === "clinical_lab"
+                  ? "Dismiss summary — not a medical document"
+                  : "Dismiss summary"
+              }
+              className="min-h-touch px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-200 border border-surface-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+            >
+              {extraction.kind === "medication" || extraction.kind === "clinical_lab"
+                ? "Not a medical document"
+                : "Dismiss summary"}
+            </button>
+          )}
+        </div>
       </div>
 
       {isOpen && (
@@ -165,7 +211,7 @@ export function HighStakesSummaryPanel({
                   data-testid="high-stakes-highlights"
                   aria-label="Extracted high-stakes fields"
                 >
-                  {extraction.highlights.map((field, idx) => (
+                  {visibleHighlights.map((field, idx) => (
                     <li
                       key={`${field.label}-${idx}`}
                       className={`rounded-lg px-3 py-2 text-sm border ${
@@ -181,6 +227,19 @@ export function HighStakesSummaryPanel({
                     </li>
                   ))}
                 </ul>
+                {hiddenWarningCount > 0 || (showAllWarnings && warningHighlights.length > 3) ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllWarnings((prev) => !prev)}
+                    aria-expanded={showAllWarnings}
+                    data-testid="high-stakes-toggle-warnings"
+                    className="mt-2 min-h-touch px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-2 hover:bg-surface-3 text-amber-200 border border-amber-400/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                  >
+                    {showAllWarnings
+                      ? "Show fewer warnings"
+                      : `Show all ${warningHighlights.length} warnings`}
+                  </button>
+                ) : null}
               </div>
 
               <div

@@ -48,6 +48,31 @@ export function TabBar() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+
+  // Keep --bottom-nav-height synced to the solid bottom dock height
+  useEffect(() => {
+    const navEl = navRef.current;
+    if (!navEl) return;
+
+    const syncHeight = () => {
+      const height = Math.ceil(navEl.getBoundingClientRect().height);
+      if (height > 0) {
+        document.documentElement.style.setProperty("--bottom-nav-height", `${height}px`);
+      }
+    };
+    syncHeight();
+
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => syncHeight())
+        : null;
+    observer?.observe(navEl);
+
+    return () => {
+      observer?.disconnect();
+    };
+  }, []);
 
   // Close the disclosure on route change so screen-reader focus stays clean
   useEffect(() => {
@@ -84,13 +109,14 @@ export function TabBar() {
 
   return (
     <nav
+      ref={navRef}
       aria-label="Main navigation"
-      className="fixed left-0 right-0 z-40 pointer-events-none"
-      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + var(--bottom-nav-offset, 12px))" }}
+      className="fixed bottom-0 left-0 right-0 z-40 bg-surface-0 border-t border-surface-border"
+      style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
       <div
         ref={containerRef}
-        className="max-w-2xl mx-auto px-3 sm:px-4 pointer-events-auto flex flex-col-reverse"
+        className="relative max-w-3xl w-full mx-auto px-2 sm:px-4 py-1.5"
       >
         <div
           className="
@@ -106,20 +132,21 @@ export function TabBar() {
         >
           <ul
             aria-label="Primary navigation"
-            className="flex flex-1 min-w-0 items-stretch justify-around gap-1 list-none m-0 p-0"
+            className="flex flex-1 items-stretch justify-around gap-1 list-none m-0 p-0"
           >
             {PRIMARY_NAV_ITEMS.map((tab) => {
               const isActive = location.pathname === tab.path;
               return (
-                <li key={tab.path} className="flex-1 min-w-0 flex">
+                <li key={tab.path} className="flex-auto flex">
                   <button
                     type="button"
                     data-primary-nav-item="true"
                     onClick={() => navigate(tab.path)}
                     className={`
-                      relative flex-1 min-w-0 flex items-center justify-center gap-1 sm:gap-2
-                      min-h-touch px-1.5 sm:px-3 rounded-xl
-                      text-xs sm:text-sm font-medium transition-colors duration-150
+                      tabbar-item-btn
+                      relative flex-1 flex items-center justify-center gap-1 sm:gap-2
+                      min-h-touch min-w-touch px-2 sm:px-3 rounded-xl
+                      text-xs sm:text-sm font-medium whitespace-nowrap transition-colors duration-150
                       focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
                       ${
                         isActive
@@ -129,8 +156,10 @@ export function TabBar() {
                     `}
                     aria-current={isActive ? "page" : undefined}
                   >
-                    <span className={isActive ? "text-amber-300" : ""}>{tab.icon}</span>
-                    <span className="truncate">{tab.label}</span>
+                    <span className={isActive ? "text-amber-300 shrink-0" : "shrink-0"}>
+                      {tab.icon}
+                    </span>
+                    <span className="whitespace-nowrap">{tab.label}</span>
                   </button>
                 </li>
               );
@@ -145,9 +174,10 @@ export function TabBar() {
             aria-controls="advanced-nav-panel"
             onClick={() => setAdvancedOpen((prev) => !prev)}
             className={`
+              tabbar-more-btn
               shrink-0 flex items-center justify-center gap-1
-              min-h-touch px-2.5 sm:px-3 rounded-xl
-              text-xs sm:text-sm font-medium transition-colors duration-150
+              min-h-touch min-w-touch px-2.5 sm:px-3 rounded-xl
+              text-xs sm:text-sm font-medium whitespace-nowrap transition-colors duration-150
               border-l border-surface-border/70
               focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
               ${
@@ -157,8 +187,8 @@ export function TabBar() {
               }
             `}
           >
-            <span className="hidden md:inline">Advanced / Developer</span>
-            <span className="md:hidden">More</span>
+            <span className="hidden lg:inline whitespace-nowrap">Advanced / Developer</span>
+            <span className="lg:hidden whitespace-nowrap">More</span>
             <span aria-hidden="true" className="text-[10px]">
               {advancedOpen ? "▲" : "▼"}
             </span>
@@ -170,7 +200,7 @@ export function TabBar() {
             id="advanced-nav-panel"
             role="region"
             aria-label="Advanced and Developer tools"
-            className="mb-2 rounded-2xl bg-surface-1 border border-surface-border shadow-[0_10px_30px_-10px_rgba(0,0,0,0.75)] p-3 max-h-[60vh] overflow-y-auto"
+            className="absolute bottom-full left-2 right-2 sm:left-4 sm:right-4 mb-2 rounded-2xl bg-surface-1 border border-surface-border shadow-[0_10px_30px_-10px_rgba(0,0,0,0.75)] p-3 max-h-[60vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between px-2 pb-2 mb-2 border-b border-surface-border">
               <span className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-300">

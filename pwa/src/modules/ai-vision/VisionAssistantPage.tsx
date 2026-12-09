@@ -109,6 +109,7 @@ export default function VisionAssistantPage() {
 
   const [exploreLayoutOpen, setExploreLayoutOpen] = useState(false);
   const [clinicalSummaryOpen, setClinicalSummaryOpen] = useState(false);
+  const [highStakesDismissed, setHighStakesDismissed] = useState(false);
   const [vaultMatch, setVaultMatch] = useState<VaultItemMatch | null>(null);
   const [detectedVaultCodes, setDetectedVaultCodes] = useState<string[]>([]);
   const [saveVaultOpen, setSaveVaultOpen] = useState(false);
@@ -136,6 +137,7 @@ export default function VisionAssistantPage() {
 
   useEffect(() => {
     setExploreLayoutOpen(false);
+    setHighStakesDismissed(false);
     setClinicalSummaryOpen(highStakesExtraction.kind !== "none");
     setSaveVaultOpen(false);
     setVaultSaveFeedback(null);
@@ -765,12 +767,19 @@ export default function VisionAssistantPage() {
               </div>
             )}
 
-            <HighStakesSummaryPanel
-              extraction={highStakesExtraction}
-              title={VISION_MODES[mode]?.label ?? "Vision Capture"}
-              isOpen={clinicalSummaryOpen}
-              onToggle={() => setClinicalSummaryOpen((open) => !open)}
-            />
+            {!highStakesDismissed && (
+              <HighStakesSummaryPanel
+                extraction={highStakesExtraction}
+                title={VISION_MODES[mode]?.label ?? "Vision Capture"}
+                isOpen={clinicalSummaryOpen}
+                onToggle={() => setClinicalSummaryOpen((open) => !open)}
+                onDismiss={() => {
+                  setHighStakesDismissed(true);
+                  setClinicalSummaryOpen(false);
+                  announce("High-stakes summary dismissed.", "polite");
+                }}
+              />
+            )}
 
             {/* 3. Follow-Up Visual Q&A */}
             <section
@@ -1105,13 +1114,13 @@ export default function VisionAssistantPage() {
             <legend className="text-xs font-semibold text-stone-300 mb-2 uppercase tracking-wider">
               Vision mode
             </legend>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="flex flex-wrap gap-2" data-testid="vision-mode-list">
               {VISION_MODE_LIST.map((def) => {
                 const isSelected = mode === def.id;
                 return (
                   <label
                     key={def.id}
-                    className={`min-h-touch flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border cursor-pointer select-none transition-colors ${
+                    className={`min-h-touch min-w-touch flex-auto inline-flex items-center justify-center sm:justify-start gap-2 px-3.5 py-2 rounded-xl border cursor-pointer select-none transition-colors ${
                       isSelected
                         ? "bg-surface-3 border-amber-400/60 text-amber-200 font-semibold"
                         : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
@@ -1123,10 +1132,10 @@ export default function VisionAssistantPage() {
                       value={def.id}
                       checked={isSelected}
                       onChange={() => setMode(def.id)}
-                      className="accent-primary-400 w-4 h-4 flex-shrink-0"
+                      className="accent-primary-400 w-4 h-4 min-w-0 min-h-0 flex-shrink-0"
                       aria-describedby={`desc-${def.id}`}
                     />
-                    <span className="text-xs sm:text-sm truncate">{def.shortLabel}</span>
+                    <span className="text-sm whitespace-nowrap">{def.shortLabel}</span>
                     <span id={`desc-${def.id}`} className="sr-only">
                       {def.description}
                     </span>

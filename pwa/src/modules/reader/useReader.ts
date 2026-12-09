@@ -15,6 +15,12 @@ import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { cleanContent } from "./contentCleaner";
 import { splitIntoSentences } from "./readingHelpers";
 import { speechEngine } from "@/core/audio/SpeechEngine";
+import {
+  speakReaderUtterance,
+  type ReaderSpeechEngineLike,
+  type ReaderSpeechOutcome,
+} from "./readerSpeech";
+export { speakReaderUtterance, type ReaderSpeechEngineLike, type ReaderSpeechOutcome };
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { detectSpeechSynthesis } from "@/core/utils/capabilities";
 import {
@@ -119,6 +125,7 @@ export interface ReaderState {
   codeSpeechMode: CodeSpeechMode;
   isReading: boolean;
   isPaused: boolean;
+  screenReaderSpeechBlocked: boolean;
   isLoading: boolean;
   error: string | null;
   sentenceMode: boolean;
@@ -143,6 +150,7 @@ const initialState: ReaderState = {
   codeSpeechMode: "natural",
   isReading: false,
   isPaused: false,
+  screenReaderSpeechBlocked: false,
   isLoading: false,
   error: null,
   sentenceMode: false,
@@ -188,6 +196,8 @@ export function useReader() {
   const currentUrlRef = useRef<string>("");
   const brailleWindowOffsetRef = useRef(0);
   const brailleCursorOffsetRef = useRef(0);
+  const overrideScreenReaderRef = useRef(false);
+  const consecutiveErrorsRef = useRef(0);
 
   const verbosityRef = useRef<ReaderVerbosity>("standard");
   verbosityRef.current = state.verbosity;
@@ -223,7 +233,13 @@ export function useReader() {
     const doc = docRef.current;
     if (!doc || doc.blocks.length === 0) {
       readingRef.current = false;
-      setState((s) => ({ ...s, isReading: false, isPaused: false }));
+      overrideScreenReaderRef.current = false;
+      setState((s) => ({
+        ...s,
+        isReading: false,
+        isPaused: false,
+        screenReaderSpeechBlocked: false,
+      }));
       speechEngine.interrupt("End of article.");
       return;
     }
@@ -231,7 +247,13 @@ export function useReader() {
     const index = blockIndexRef.current;
     if (index >= doc.blocks.length) {
       readingRef.current = false;
-      setState((s) => ({ ...s, isReading: false, isPaused: false }));
+      overrideScreenReaderRef.current = false;
+      setState((s) => ({
+        ...s,
+        isReading: false,
+        isPaused: false,
+        screenReaderSpeechBlocked: false,
+      }));
       speechEngine.interrupt("End of article.");
       return;
     }
@@ -249,6 +271,36 @@ export function useReader() {
       activeUnit: getUnitForBlock(block),
     }));
     persistPosition(index, lineIndexRef.current, rowIndexRef.current, colIndexRef.current);
+
+    const handleSpeechOutcome = (outcome: ReaderSpeechOutcome, onEmpty: () => void) => {
+      if (outcome === "spoken") return;
+      if (outcome === "empty") {
+        onEmpty();
+        return;
+      }
+      readingRef.current = false;
+      overrideScreenReaderRef.current = false;
+      if (outcome === "screen_reader_blocked") {
+        setState((s) => ({
+          ...s,
+          isReading: false,
+          isPaused: false,
+          screenReaderSpeechBlocked: true,
+        }));
+        announce(
+          "Built-in voice is muted while Screen Reader Mode is active. Select Play with Built-in Voice to read aloud.",
+          "polite"
+        );
+        return;
+      }
+      setState((s) => ({
+        ...s,
+        isReading: false,
+        isPaused: true,
+        screenReaderSpeechBlocked: false,
+      }));
+      announce("Reading stopped because speech failed.");
+    };
 
     // Sentence mode: only applicable for paragraph blocks
     if (sentenceModeRef.current && block.type === "paragraph") {
@@ -270,72 +322,161 @@ export function useReader() {
         }
         sentenceIndexRef.current = sentenceIdx;
         setState((s) => ({ ...s, currentSentenceIndex: sentenceIdx }));
-        speechEngine.speak(sentences[sentenceIdx]!, {
-          explicit: true,
-          onEnd: () => {
-            if (!readingRef.current) return;
-            speakSentenceAt(sentenceIdx + 1);
+        const outcome = speakReaderUtterance(
+          speechEngine,
+          sentences[sentenceIdx]!,
+          {
+            onStart: () => {
+              consecutiveErrorsRef.current = 0;
+            },
+            onEnd: () => {
+              if (!readingRef.current) return;
+              consecutiveErrorsRef.current = 0;
+              speakSentenceAt(sentenceIdx + 1);
+            },
+            onError: () => {
+              if (!readingRef.current) return;
+              consecutiveErrorsRef.current += 1;
+              if (consecutiveErrorsRef.current >= 2) {
+                readingRef.current = false;
+                overrideScreenReaderRef.current = false;
+                speechEngine.stop();
+                setState((s) => ({
+                  ...s,
+                  isReading: false,
+                  isPaused: true,
+                  screenReaderSpeechBlocked: false,
+                }));
+                announce("Reading stopped because speech failed.");
+              }
+            },
           },
-          onError: () => {
-            if (!readingRef.current) return;
-            readingRef.current = false;
-            speechEngine.stop();
-            setState((s) => ({ ...s, isReading: false, isPaused: true }));
-            announce("Reading stopped because speech failed.");
-          },
-        });
+          { allowInScreenReaderMode: overrideScreenReaderRef.current }
+        );
+        handleSpeechOutcome(outcome, () => speakSentenceAt(sentenceIdx + 1));
       };
 
       speakSentenceAt(Math.min(sentenceIndexRef.current, sentences.length - 1));
       return;
     }
 
-    speechEngine.speak(spokenText, {
-      explicit: true,
-      onEnd: () => {
-        if (!readingRef.current) return;
-        blockIndexRef.current++;
-        lineIndexRef.current = 0;
-        rowIndexRef.current = 0;
-        colIndexRef.current = 0;
-        mathPathRef.current = [];
-        readCurrentChunk();
+    const advanceBlock = () => {
+      blockIndexRef.current++;
+      lineIndexRef.current = 0;
+      rowIndexRef.current = 0;
+      colIndexRef.current = 0;
+      mathPathRef.current = [];
+      readCurrentChunk();
+    };
+
+    const outcome = speakReaderUtterance(
+      speechEngine,
+      spokenText,
+      {
+        onStart: () => {
+          consecutiveErrorsRef.current = 0;
+        },
+        onEnd: () => {
+          if (!readingRef.current) return;
+          consecutiveErrorsRef.current = 0;
+          advanceBlock();
+        },
+        onError: () => {
+          if (!readingRef.current) return;
+          consecutiveErrorsRef.current += 1;
+          if (consecutiveErrorsRef.current >= 2) {
+            readingRef.current = false;
+            overrideScreenReaderRef.current = false;
+            speechEngine.stop();
+            setState((s) => ({
+              ...s,
+              isReading: false,
+              isPaused: true,
+              screenReaderSpeechBlocked: false,
+            }));
+            announce("Reading stopped because speech failed.");
+          }
+        },
       },
-      onError: () => {
-        if (!readingRef.current) return;
-        readingRef.current = false;
-        speechEngine.stop();
-        setState((s) => ({ ...s, isReading: false, isPaused: true }));
-        announce("Reading stopped because speech failed.");
-      },
-    });
+      { allowInScreenReaderMode: overrideScreenReaderRef.current }
+    );
+    handleSpeechOutcome(outcome, advanceBlock);
   }, [announce, persistPosition]);
 
   // Start / resume reading
-  const play = useCallback(() => {
-    const doc = docRef.current;
-    if (!doc || doc.blocks.length === 0) {
-      speechEngine.interrupt("No article loaded. Enter a URL first.");
-      return;
-    }
+  const play = useCallback(
+    (options?: { allowInScreenReaderMode?: boolean }) => {
+      const doc = docRef.current;
+      if (!doc || doc.blocks.length === 0) {
+        speechEngine.interrupt("No article loaded. Enter a URL first.");
+        return;
+      }
 
-    if (!detectSpeechSynthesis().available) {
-      readingRef.current = false;
-      setState((s) => ({ ...s, isReading: false, isPaused: true }));
-      announce("Speech is not available in this browser. Use navigation buttons to move through the article.");
-      return;
-    }
+      if (!detectSpeechSynthesis().available) {
+        readingRef.current = false;
+        overrideScreenReaderRef.current = false;
+        setState((s) => ({
+          ...s,
+          isReading: false,
+          isPaused: true,
+          screenReaderSpeechBlocked: false,
+        }));
+        announce("Speech is not available in this browser. Use navigation buttons to move through the article.");
+        return;
+      }
 
-    readingRef.current = true;
-    setState((s) => ({ ...s, isReading: true, isPaused: false }));
-    readCurrentChunk();
-  }, [announce, readCurrentChunk]);
+      const settings = useSettingsStore.getState();
+      speechEngine.setRate(settings.speechRate);
+      speechEngine.setPitch(settings.speechPitch);
+      speechEngine.setVolume(settings.speechVolume);
+      speechEngine.setVoice(settings.voiceURI);
+
+      const allowInSr = Boolean(options?.allowInScreenReaderMode);
+      if (speechEngine.isScreenReaderMode() && !allowInSr) {
+        readingRef.current = false;
+        overrideScreenReaderRef.current = false;
+        setState((s) => ({
+          ...s,
+          isReading: false,
+          isPaused: false,
+          screenReaderSpeechBlocked: true,
+        }));
+        announce(
+          "Built-in voice is paused because Screen Reader Mode is active. Select Play with Built-in Voice to read aloud anyway.",
+          "polite"
+        );
+        return;
+      }
+
+      overrideScreenReaderRef.current = allowInSr;
+      consecutiveErrorsRef.current = 0;
+      readingRef.current = true;
+      setState((s) => ({
+        ...s,
+        isReading: true,
+        isPaused: false,
+        screenReaderSpeechBlocked: false,
+      }));
+      readCurrentChunk();
+    },
+    [announce, readCurrentChunk]
+  );
+
+  const playWithBuiltInVoice = useCallback(() => {
+    play({ allowInScreenReaderMode: true });
+  }, [play]);
 
   // Pause reading
   const pause = useCallback(() => {
     readingRef.current = false;
+    overrideScreenReaderRef.current = false;
     speechEngine.stop();
-    setState((s) => ({ ...s, isReading: false, isPaused: true }));
+    setState((s) => ({
+      ...s,
+      isReading: false,
+      isPaused: true,
+      screenReaderSpeechBlocked: false,
+    }));
     announce("Paused");
   }, [announce]);
 
@@ -399,6 +540,9 @@ export function useReader() {
 
       const activeUnit = getUnitForBlock(doc.blocks[resumeIndex]);
 
+      readingRef.current = false;
+      overrideScreenReaderRef.current = false;
+      consecutiveErrorsRef.current = 0;
       setState((s) => ({
         ...s,
         url: sourceUrl,
@@ -414,6 +558,9 @@ export function useReader() {
         currentColIndex: resumeCol,
         mathPath: [],
         activeUnit,
+        isReading: false,
+        isPaused: false,
+        screenReaderSpeechBlocked: false,
         isLoading: false,
         error: null,
         sentenceMode: resumeSentence > 0,
@@ -486,6 +633,9 @@ export function useReader() {
 
         const activeUnit = getUnitForBlock(doc.blocks[resumeIndex]);
 
+        readingRef.current = false;
+        overrideScreenReaderRef.current = false;
+        consecutiveErrorsRef.current = 0;
         setState((s) => ({
           ...s,
           title,
@@ -500,6 +650,9 @@ export function useReader() {
           currentColIndex: resumeCol,
           mathPath: [],
           activeUnit,
+          isReading: false,
+          isPaused: false,
+          screenReaderSpeechBlocked: false,
           isLoading: false,
           error: null,
           sentenceMode: false,
@@ -556,6 +709,9 @@ export function useReader() {
       sentenceIndexRef.current = 0;
       currentUrlRef.current = "";
 
+      readingRef.current = false;
+      overrideScreenReaderRef.current = false;
+      consecutiveErrorsRef.current = 0;
       setState((s) => ({
         ...s,
         url: "",
@@ -571,6 +727,9 @@ export function useReader() {
         currentColIndex: 0,
         mathPath: [],
         activeUnit: getUnitForBlock(doc.blocks[0]),
+        isReading: false,
+        isPaused: false,
+        screenReaderSpeechBlocked: false,
         isLoading: false,
         error: null,
         sentenceMode: false,
@@ -1395,6 +1554,8 @@ export function useReader() {
 
   const clearDocument = useCallback(() => {
     readingRef.current = false;
+    overrideScreenReaderRef.current = false;
+    consecutiveErrorsRef.current = 0;
     speechEngine.stop();
     docRef.current = null;
     blockIndexRef.current = 0;
@@ -1422,6 +1583,7 @@ export function useReader() {
     loadDocument,
     clearDocument,
     play,
+    playWithBuiltInVoice,
     pause,
     togglePlayPause,
     nextBlock,

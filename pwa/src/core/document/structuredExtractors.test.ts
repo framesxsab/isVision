@@ -165,4 +165,61 @@ describe("structuredExtractors — High-Stakes Medication, Clinical & Receipt Ex
     expect(brf).toContain("\r\n");
     expect(brf.length).toBeGreaterThan(10);
   });
+
+  it("does NOT misclassify technical Markdown handoff documents with Warning/SQLite/JSON bullets as medication", () => {
+    const technicalHandoff = [
+      "# HyperSABMemory_Gemini_Knowledge_Handoff",
+      "",
+      "## Architecture & Storage",
+      "- Warning: JSON is the default integrated release backend for local snapshots.",
+      "- Warning: SQLite foundation requires explicit schema migrations before transactions.",
+      "- Do not apply schema changes without checking the API commit history.",
+      "- Take 100% offline backups using Script: backup.py before running benchmarks.",
+      "",
+      "```typescript",
+      "export async function runTransaction(schemaVersion: number) {",
+      "  return { ok: true, schemaVersion };",
+      "}",
+      "```",
+    ].join("\n");
+
+    expect(extractHighStakesSummary(technicalHandoff).kind).toBe("none");
+
+    const doc = createDocumentFromText(technicalHandoff, {
+      title: "HyperSABMemory_Gemini_Knowledge_Handoff",
+      sourceType: "file",
+    });
+    expect(extractHighStakesFromDocument(doc).kind).toBe("none");
+  });
+
+  it("caps prepended warning lines to 3 items in Key Highlights while preserving clinical fields", () => {
+    const labelWithManyWarnings = [
+      "COMMUNITY CARE PHARMACY",
+      "Rx #8492014",
+      "Amoxicillin 500 mg Capsules",
+      "Take 1 capsule by mouth three times daily for 10 days.",
+      "Exp: 11/2027",
+      "WARNING: Take with food.",
+      "WARNING: Complete full course.",
+      "WARNING: May cause mild stomach upset.",
+      "WARNING: Avoid alcohol during treatment.",
+      "WARNING: Keep out of reach of children.",
+    ].join("\n\n");
+
+    const doc = createDocumentFromText(labelWithManyWarnings, {
+      title: "Amoxicillin Label",
+      sourceType: "file",
+    });
+    const extraction = extractHighStakesFromDocument(doc);
+    expect(extraction.kind).toBe("medication");
+    expect(extraction.medication?.warnings).toHaveLength(5);
+
+    const pinned = prependKeyHighlightsToDocument(doc, extraction);
+    const listBlock = pinned.blocks.find((b) => b.type === "list" && b.metadata?.highStakesHighlights);
+    const items = listBlock?.structure?.items ?? [];
+    const warningItems = items.filter((item) => item.startsWith("Warning:"));
+    expect(warningItems).toHaveLength(3);
+    expect(items).toContain("+2 more warnings in document");
+    expect(items.some((item) => item.startsWith("Strength:"))).toBe(true);
+  });
 });
