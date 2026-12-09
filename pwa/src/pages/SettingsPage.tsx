@@ -41,6 +41,11 @@ import {
   type LocalVisionCapabilityReport,
 } from "@/core/ai/localModelManager";
 import {
+  APP_VERSION,
+  collectRedactedDiagnosticSnapshot,
+  formatRedactedDiagnosticSnapshot,
+} from "@/core/diagnostics/redactedSnapshot";
+import {
   ISVISION_SDK_VERSION,
   pluginRegistry,
   type SpatialCueProfile,
@@ -928,17 +933,21 @@ const DeviceCapabilitiesDisclosure = memo(function DeviceCapabilitiesDisclosure(
 
 const RCHealthCheckDisclosure = memo(function RCHealthCheckDisclosure() {
   const navigate = useNavigate();
+  const announce = useAnnounce();
   const bridgeState = useBridgeStore((s) => s.state);
   const bridgeCaps = useBridgeStore((s) => s.capabilities);
   const runtimeCaps = getRuntimeCapabilities();
   const transport = bridgeClient.getTransport();
+  const [snapshotStatus, setSnapshotStatus] = useState("");
+  const [snapshotFallback, setSnapshotFallback] = useState<string | null>(null);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
 
   const healthItems = [
     {
       label: "Application & Shell Version",
-      value: "0.3.0-rc",
+      value: APP_VERSION,
       status: "good",
-      detail: "Release candidate v0.3.0 baseline",
+      detail: `Beta parity release v${APP_VERSION}`,
     },
     {
       label: "Execution Runtime",
@@ -1031,6 +1040,42 @@ const RCHealthCheckDisclosure = memo(function RCHealthCheckDisclosure() {
       </ul>
       <div className="flex flex-wrap gap-2 pt-2 border-t border-surface-border">
         <Button
+          variant="primary"
+          className="min-h-[48px]"
+          disabled={snapshotBusy}
+          data-testid="copy-redacted-diagnostics"
+          onClick={async () => {
+            setSnapshotBusy(true);
+            setSnapshotStatus("");
+            setSnapshotFallback(null);
+            try {
+              const snapshot = await collectRedactedDiagnosticSnapshot();
+              const formatted = formatRedactedDiagnosticSnapshot(snapshot);
+              if (navigator.clipboard?.writeText) {
+                try {
+                  await navigator.clipboard.writeText(formatted);
+                  const msg = "Copied redacted diagnostic snapshot to clipboard";
+                  setSnapshotStatus(msg);
+                  announce(msg, "polite");
+                  return;
+                } catch {
+                  // Fall through to inline copyable fallback
+                }
+              }
+              setSnapshotFallback(formatted);
+              const fallbackMsg =
+                "Clipboard unavailable. Select and copy the redacted diagnostic snapshot below.";
+              setSnapshotStatus(fallbackMsg);
+              announce(fallbackMsg, "polite");
+            } finally {
+              setSnapshotBusy(false);
+            }
+          }}
+          aria-label="Copy redacted diagnostic snapshot to clipboard"
+        >
+          {snapshotBusy ? "Collecting snapshot..." : "Copy Redacted Diagnostic Snapshot"}
+        </Button>
+        <Button
           variant="secondary"
           onClick={async () => {
             try {
@@ -1059,6 +1104,33 @@ const RCHealthCheckDisclosure = memo(function RCHealthCheckDisclosure() {
           View detailed diagnostics
         </Button>
       </div>
+      {snapshotStatus && (
+        <p
+          data-testid="redacted-diagnostics-status"
+          className="text-xs text-emerald-300 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/20"
+        >
+          {snapshotStatus}
+        </p>
+      )}
+      {snapshotFallback && (
+        <div className="space-y-1.5">
+          <label
+            htmlFor="redacted-diagnostics-fallback-box"
+            className="block text-xs font-medium text-stone-200"
+          >
+            Redacted diagnostic snapshot (copy manually)
+          </label>
+          <textarea
+            id="redacted-diagnostics-fallback-box"
+            readOnly
+            rows={8}
+            value={snapshotFallback}
+            data-testid="redacted-diagnostics-fallback"
+            onFocus={(e) => e.currentTarget.select()}
+            className="w-full rounded-xl bg-surface-2 border border-surface-border px-3 py-2 font-mono text-xs text-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
+          />
+        </div>
+      )}
     </DeveloperDisclosure>
   );
 });

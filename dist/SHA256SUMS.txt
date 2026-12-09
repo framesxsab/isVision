@@ -1,1 +1,1 @@
-1f290c233fa047892a66bbf3a78cd64c7c5681bce68c92309b8b1b0f412e240b  isvision-desktop-1.0.0-windows-x64.exe
+30b5c855b945911dd632c7215b861a8c4abb9995c50723d09de2ae6ac8892426  isvision-desktop-1.1.2-windows-x64.exe

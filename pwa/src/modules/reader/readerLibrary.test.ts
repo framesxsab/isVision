@@ -1,17 +1,27 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createDocumentFromText } from "../../core/document/AccessibleDocument";
 import {
+  CURRENT_PARSER_VERSION,
   addLibraryBookmark,
   clearLibrary,
+  computeContentHash,
   createLibraryDocumentId,
   deleteLibraryDocument,
   getLibraryDocument,
   listLibraryDocuments,
+  normalizeFileExtension,
   removeLibraryBookmark,
   saveLibraryDocument,
   updateLibraryPosition,
+  upgradeLibraryDocumentIfStale,
+  upsertImportedLibraryDocument,
   type SavedLibraryDocument,
 } from "./readerLibrary";
+import { parseMarkdownToDocument } from "../../core/document/fileImporter";
+import {
+  extractHighStakesSummary,
+  prependKeyHighlightsToDocument,
+} from "../../core/document/structuredExtractors";
 
 function makeEntry(overrides: Partial<SavedLibraryDocument> = {}): SavedLibraryDocument {
   const now = Date.now();
@@ -96,5 +106,110 @@ describe("readerLibrary persistence", () => {
     await deleteLibraryDocument("doc-del");
     expect(await getLibraryDocument("doc-del")).toBeNull();
     expect(await listLibraryDocuments()).toHaveLength(0);
+  });
+
+  it("auto-upgrades stale pre-v1.1.2 entries, strips false-positive medication blocks, and preserves .md extension", async () => {
+    const baseDoc = parseMarkdownToDocument(
+      [
+        "# HyperSABMemory Handoff",
+        "",
+        "- Warning: JSON is the default integrated release backend.",
+        "- Warning: SQLite foundation requires explicit schema transactions before commit.",
+      ].join("\n"),
+      "HyperSABMemory Handoff"
+    );
+
+    const legacyFalsePositiveExtraction = {
+      kind: "medication" as const,
+      title: "Prescription & Medication Label",
+      highlights: [{ label: "Warning", value: "Warning: JSON is the default integrated release backend.", flag: "warning" as const }],
+      summaryLines: ["Warning: JSON is the default integrated release backend."],
+      safetyBanner: "Medication safety check: Assistive extraction only.",
+    };
+    const pollutedDoc = prependKeyHighlightsToDocument(baseDoc, legacyFalsePositiveExtraction);
+
+    const staleEntry = makeEntry({
+      id: "stale-pre-fbe47b5",
+      title: "HyperSABMemory Handoff",
+      fileName: "HyperSABMemory_Handoff.md",
+      fileExtension: "txt", // stale mislabeled extension
+      parserVersion: undefined,
+      document: pollutedDoc,
+      position: { blockIndex: 4, sentenceIndex: 0, updatedAt: 1000 },
+    });
+    await saveLibraryDocument(staleEntry);
+
+    const { entry: upgradedEntry, upgraded } = await upgradeLibraryDocumentIfStale(staleEntry);
+    expect(upgraded).toBe(true);
+    expect(upgradedEntry.parserVersion).toBe(CURRENT_PARSER_VERSION);
+    expect(upgradedEntry.fileExtension).toBe("md");
+    expect(
+      upgradedEntry.document.blocks.some((b) => b.metadata?.highStakesHighlights === true)
+    ).toBe(false);
+    expect(upgradedEntry.document.blocks.some((b) => b.type === "warning")).toBe(false);
+    expect(upgradedEntry.position.blockIndex).toBeLessThan(upgradedEntry.document.blocks.length);
+
+    // Subsequent open should not re-upgrade
+    const secondOpen = await upgradeLibraryDocumentIfStale(upgradedEntry);
+    expect(secondOpen.upgraded).toBe(false);
+  });
+
+  it("deduplicates identical re-imports while disambiguating same-filename modified imports and keeping .md", async () => {
+    const mdV1 = "# Study Notes\n\nInitial version paragraph.";
+    const docV1 = parseMarkdownToDocument(mdV1, "Study Notes");
+    const hashV1 = computeContentHash(mdV1);
+
+    const first = await upsertImportedLibraryDocument({
+      title: "Study Notes",
+      fileName: "study-notes.md",
+      fileExtension: "txt", // normalized back to .md via fileName
+      contentHash: hashV1,
+      rawSourceText: mdV1,
+      document: docV1,
+      now: 10_000,
+    });
+    expect(first.deduplicated).toBe(false);
+    expect(first.entry.fileExtension).toBe("md");
+
+    await addLibraryBookmark(first.entry.id, {
+      blockIndex: 1,
+      label: "Section 2",
+    });
+
+    // Exact re-import -> updates existing entry, preserves bookmarks, no duplicate
+    const second = await upsertImportedLibraryDocument({
+      title: "Study Notes",
+      fileName: "Study-Notes.MD",
+      contentHash: hashV1,
+      rawSourceText: mdV1,
+      document: docV1,
+      now: 20_000,
+    });
+    expect(second.deduplicated).toBe(true);
+    expect(second.entry.id).toBe(first.entry.id);
+    expect(second.entry.lastOpenedAt).toBe(20_000);
+    expect(second.entry.bookmarks).toHaveLength(1);
+    expect(await listLibraryDocuments()).toHaveLength(1);
+
+    // Same filename with modified content -> preserves both & disambiguates
+    const mdV2 = "# Study Notes\n\nModified second version paragraph.";
+    const docV2 = parseMarkdownToDocument(mdV2, "Study Notes");
+    const hashV2 = computeContentHash(mdV2);
+    const third = await upsertImportedLibraryDocument({
+      title: "Study Notes",
+      fileName: "study-notes.md",
+      contentHash: hashV2,
+      rawSourceText: mdV2,
+      document: docV2,
+      now: 30_000,
+    });
+    expect(third.deduplicated).toBe(false);
+    expect(third.disambiguated).toBe(true);
+    expect(third.entry.id).not.toBe(first.entry.id);
+    expect(third.entry.title).toMatch(/^Study Notes \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\)$/);
+    expect(third.entry.fileExtension).toBe("md");
+    expect(await listLibraryDocuments()).toHaveLength(2);
+    expect(normalizeFileExtension("notes.markdown")).toBe("md");
+    expect(extractHighStakesSummary(mdV2).kind).toBe("none");
   });
 });

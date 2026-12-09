@@ -2,6 +2,23 @@
 
 All notable changes — Keep a Changelog (https://keepachangelog.com/en/1.0.0/), semver.
 
+## [1.1.2] — 2026-12-09 (Beta Parity Polish & Desktop Release)
+
+### Added
+- **Reader Library Hygiene (`readerLibrary.ts`, `ReaderPage.tsx`)**: Added `CURRENT_PARSER_VERSION = 2`, automatic re-parsing and upgrade of stale pre-`v1.1.1` library entries on open (stripping false-positive medication `Warning:` / `Key Highlights` blocks), normalized `.md` file extension preservation, content-hash re-import deduplication, timestamp disambiguation for modified same-filename imports, and an inline `Re-parse` action.
+- **Zero-Telemetry Redacted Diagnostic Snapshot (`redactedSnapshot.ts`, `SettingsPage.tsx`)**: Added pure allowlisted `buildRedactedDiagnosticSnapshot()` + `collectRedactedDiagnosticSnapshot()` (zero network/telemetry; excludes document contents, filenames, URLs, personal vault items, notes, and paths) and `"Copy Redacted Diagnostic Snapshot"` (`data-testid="copy-redacted-diagnostics"`) with polite `AriaLive` feedback and copyable fallback under **Settings → System & Developer Settings → Release Candidate Diagnostics & Health**.
+- **Desktop Parity (`v1.1.2-rc`)**: Built Windows x64 Tauri shell (`isvision-desktop-1.1.2-windows-x64.exe`, `20,454,400` bytes) keeping least-privilege IPC `["core:default"]` unchanged.
+
+### Fixed (`v1.1.1` + `v1.1.2`)
+- Fixed silent/stuck Reader TTS playback (`SpeechEngine.ts`, `readerSpeech.ts`, `useReader.ts`), added active block highlight & `scrollIntoView` clearance, eliminated false-positive medication classification on technical Markdown (`structuredExtractors.ts`), capped high-stakes warning previews (`HighStakesSummaryPanel.tsx`), eliminated stacked bottom chrome bleed (`TabBar.tsx`, `ReaderPage.tsx`), and resolved nav/mode label truncation and Home `VoiceFab` card overlap.
+
+### Verified
+- Vitest `60` files / `516` tests passed (including `18/18` synthetic clinical benchmark fixtures at `100.0%` accuracy and `27/27` voice benchmark utterances at `0.00%` False Execution Rate)
+- Subpath `/isVision/` & default `/` production builds (`index-CwGBL3Jv.js` `304.59 kB` raw / `96.04 kB` gzip; `0` double slashes)
+- Playwright + axe-core `139/139` passed (`0` failures, `0` axe-core violations)
+- Python `82` tests (`81` passed, `1` skipped for unreachable real BRLTTY), Rust `cargo test` `12/12` passed, `verify_release_preflight.py` `PASSED (0 error(s))`
+- Validation honesty: `DEVICE-TESTED: BLOCKED` (real braille hardware not connected); `USER-VALIDATED: UNVALIDATED` (0 external participants yet)
+
 ## [0.1.0] — 2026-08-24
 
 ### Added

@@ -55,18 +55,24 @@ import { useBridgeStore } from "@/core/bridge/bridgeStore";
 import {
   FILE_INPUT_ACCEPT,
   getFileExtension,
-  importLocalFile,
   parseFileBuffer,
   stripFileExtension,
 } from "@/core/document/fileImporter";
 import {
+  CURRENT_PARSER_VERSION,
   addLibraryBookmark,
+  computeContentHash,
   createLibraryDocumentId,
   deleteLibraryDocument,
+  isTextRawSourceExtension,
   listLibraryDocuments,
+  normalizeFileExtension,
   removeLibraryBookmark,
+  reparseLibraryDocument,
   saveLibraryDocument,
   updateLibraryPosition,
+  upgradeLibraryDocumentIfStale,
+  upsertImportedLibraryDocument,
   type SavedLibraryDocument,
 } from "./readerLibrary";
 
@@ -609,15 +615,15 @@ export default function ReaderPage() {
       setOcrProgress(null);
       try {
         const ext = getFileExtension(file.name);
-        let pdfBytes: Uint8Array | null = null;
-        let importedDoc: AccessibleDocument;
-        if (ext === "pdf") {
-          const buf = await file.arrayBuffer();
-          pdfBytes = new Uint8Array(buf);
-          importedDoc = await parseFileBuffer(file.name, buf);
-        } else {
-          importedDoc = await importLocalFile(file);
-        }
+        const resolvedExt = normalizeFileExtension(file.name, ext) ?? ext;
+        const buf = await file.arrayBuffer();
+        const pdfBytes: Uint8Array | null = ext === "pdf" ? new Uint8Array(buf) : null;
+        const contentHash = computeContentHash(new Uint8Array(buf));
+        const rawSourceText =
+          isTextRawSourceExtension(resolvedExt) && buf.byteLength <= 250_000
+            ? new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(buf))
+            : undefined;
+        let importedDoc: AccessibleDocument = await parseFileBuffer(file.name, buf);
 
         const extraction = extractHighStakesFromDocument(importedDoc);
         if (extraction.kind !== "none") {
@@ -626,21 +632,17 @@ export default function ReaderPage() {
 
         const now = Date.now();
         const docTitle = importedDoc.metadata.title || stripFileExtension(file.name) || file.name;
-        const entry: SavedLibraryDocument = {
-          id: createLibraryDocumentId("file"),
+        const { entry, deduplicated } = await upsertImportedLibraryDocument({
           title: docTitle,
-          sourceType: "file",
           fileName: file.name,
-          fileExtension: ext,
+          fileExtension: resolvedExt,
+          contentHash,
+          rawSourceText,
           document: importedDoc,
-          position: { blockIndex: 0, sentenceIndex: 0, updatedAt: now },
-          bookmarks: [],
-          createdAt: now,
-          updatedAt: now,
-        };
-        await saveLibraryDocument(entry);
+          now,
+        });
         setActiveLibraryId(entry.id);
-        loadDocument(importedDoc, "");
+        loadDocument(entry.document, "", entry.position);
         await refreshLibrary();
 
         if (importedDoc.metadata.pdfStructure === "scanned" && pdfBytes) {
@@ -657,6 +659,11 @@ export default function ReaderPage() {
         } else if (importedDoc.metadata.pdfStructure === "untagged") {
           announce(
             `Imported untagged PDF ${entry.title} with ${importedDoc.blocks.length} sections. Layout and headings may be approximate.`,
+            "polite"
+          );
+        } else if (deduplicated) {
+          announce(
+            `Updated existing library entry for ${entry.title} with ${importedDoc.blocks.length} structured sections.`,
             "polite"
           );
         } else {
@@ -720,10 +727,13 @@ export default function ReaderPage() {
         sourceType: "file",
         fileName: pendingScannedPdf.fileName,
         fileExtension: "pdf",
+        contentHash: computeContentHash(pendingScannedPdf.bytes),
+        parserVersion: CURRENT_PARSER_VERSION,
         document: ocrDoc,
         position: { blockIndex: 0, sentenceIndex: 0, updatedAt: now },
         bookmarks: [],
         createdAt: now,
+        lastOpenedAt: now,
         updatedAt: now,
       };
       await saveLibraryDocument(entry);
@@ -766,17 +776,34 @@ export default function ReaderPage() {
   }, []);
 
   const handleOpenLibraryDocument = useCallback(
-    (entry: SavedLibraryDocument) => {
+    async (entry: SavedLibraryDocument) => {
       setImportError(null);
-      setActiveLibraryId(entry.id);
-      loadDocument(entry.document, entry.sourceUrl ?? "", entry.position);
+      const { entry: activeEntry, upgraded } = await upgradeLibraryDocumentIfStale(entry);
+      setActiveLibraryId(activeEntry.id);
+      loadDocument(activeEntry.document, activeEntry.sourceUrl ?? "", activeEntry.position);
+      await refreshLibrary();
       const posMsg =
-        entry.position.blockIndex > 0
-          ? ` Resumed at section ${entry.position.blockIndex + 1} of ${entry.document.blocks.length}.`
+        activeEntry.position.blockIndex > 0
+          ? ` Resumed at section ${activeEntry.position.blockIndex + 1} of ${activeEntry.document.blocks.length}.`
           : "";
-      announce(`Opened ${entry.title} from library.${posMsg}`, "polite");
+      const upgradeMsg = upgraded ? " Re-parsed with latest rules." : "";
+      announce(`Opened ${activeEntry.title} from library.${upgradeMsg}${posMsg}`, "polite");
     },
-    [announce, loadDocument]
+    [announce, loadDocument, refreshLibrary]
+  );
+
+  const handleReparseLibraryDocument = useCallback(
+    async (entry: SavedLibraryDocument) => {
+      setImportError(null);
+      const reparsed = reparseLibraryDocument(entry);
+      const saved = await saveLibraryDocument(reparsed);
+      await refreshLibrary();
+      if (activeLibraryId === saved.id) {
+        loadDocument(saved.document, saved.sourceUrl ?? "", saved.position);
+      }
+      announce(`Re-parsed ${saved.title}.`, "polite");
+    },
+    [activeLibraryId, announce, loadDocument, refreshLibrary]
   );
 
   const handleDeleteLibraryDocument = useCallback(
@@ -1549,6 +1576,7 @@ export default function ReaderPage() {
                   const isCurrent = entry.id === activeLibraryId;
                   const totalBlocks = entry.document.blocks.length;
                   const savedSection = Math.min(entry.position.blockIndex + 1, Math.max(1, totalBlocks));
+                  const displayExt = normalizeFileExtension(entry.fileName, entry.fileExtension);
                   return (
                     <li
                       key={entry.id}
@@ -1565,20 +1593,29 @@ export default function ReaderPage() {
                         </p>
                         <p className="text-xs text-stone-300 mt-0.5">
                           Section {savedSection} of {totalBlocks}
-                          {entry.fileExtension && (
-                            <span aria-hidden="true">{` • .${entry.fileExtension}`}</span>
+                          {displayExt && (
+                            <span aria-hidden="true">{` • .${displayExt}`}</span>
                           )}
                           {entry.bookmarks.length > 0 ? ` • ${entry.bookmarks.length} bookmarks` : ""}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <Button
                           type="button"
                           variant="secondary"
-                          onClick={() => handleOpenLibraryDocument(entry)}
+                          onClick={() => void handleOpenLibraryDocument(entry)}
                           aria-label={`Open ${entry.title} at section ${savedSection} of ${totalBlocks}`}
                         >
                           Open
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          data-testid="reader-library-reparse"
+                          onClick={() => void handleReparseLibraryDocument(entry)}
+                          aria-label={`Re-parse ${entry.title}`}
+                        >
+                          Re-parse
                         </Button>
                         <Button
                           type="button"

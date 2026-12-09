@@ -9,15 +9,29 @@
  * Falls back gracefully to an in-memory map if `indexedDB` is unavailable.
  */
 
-import type {
-  AccessibleDocument,
-  AccessibleDocumentMetadata,
+import {
+  createDocumentFromText,
+  type AccessibleDocument,
+  type AccessibleDocumentMetadata,
 } from "../../core/document/AccessibleDocument";
+import {
+  CODE_FILE_EXTENSIONS,
+  getFileExtension,
+  parseMarkdownToDocument,
+  stripFileExtension,
+} from "../../core/document/fileImporter";
+import {
+  extractHighStakesFromDocument,
+  prependKeyHighlightsToDocument,
+  stripKeyHighlightsFromDocument,
+} from "../../core/document/structuredExtractors";
 import { useSettingsStore } from "../../core/store/settingsStore";
 
 const DB_NAME = "isvision-reader-library";
 const DB_VERSION = 1;
 const STORE_NAME = "documents";
+
+export const CURRENT_PARSER_VERSION = 2;
 
 export interface ReaderBookmark {
   id: string;
@@ -43,11 +57,262 @@ export interface SavedLibraryDocument {
   sourceUrl?: string;
   fileName?: string;
   fileExtension?: string;
+  contentHash?: string;
+  rawSourceText?: string;
+  parserVersion?: number;
+  lastOpenedAt?: number;
   document: AccessibleDocument;
   position: ReaderSavedPosition;
   bookmarks: ReaderBookmark[];
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * Resolve the true normalized extension (e.g. "md" instead of "markdown" or stale "txt")
+ * preferring `fileName` whenever available.
+ */
+export function normalizeFileExtension(
+  fileName?: string,
+  explicitExtension?: string
+): string | undefined {
+  const fromName = fileName ? getFileExtension(fileName) : "";
+  const raw = (fromName || explicitExtension || "").trim().replace(/^\.+/, "").toLowerCase();
+  if (!raw) return undefined;
+  return raw === "markdown" ? "md" : raw;
+}
+
+/**
+ * Deterministic zero-dependency 64-bit FNV-1a content hash over UTF-8 bytes.
+ */
+export function computeContentHash(content: string | Uint8Array): string {
+  const bytes =
+    typeof content === "string" ? new TextEncoder().encode(content) : content;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    h1 ^= b;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= b ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return `fnv1a:${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function formatImportTimestamp(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+export function isTextRawSourceExtension(ext?: string): boolean {
+  if (!ext) return false;
+  return (
+    ext === "md" ||
+    ext === "markdown" ||
+    ext === "txt" ||
+    ext === "html" ||
+    ext === "htm" ||
+    ext in CODE_FILE_EXTENSIONS
+  );
+}
+
+function stripAllLegacyHighlightBlocks(doc: AccessibleDocument): AccessibleDocument {
+  const stripped = stripKeyHighlightsFromDocument(doc);
+  const cleanedBlocks = stripped.blocks.filter(
+    (b) =>
+      b.source !== "High-Stakes Extractor" &&
+      b.metadata?.highStakesHighlights !== true
+  );
+  if (cleanedBlocks.length === stripped.blocks.length) return stripped;
+  return {
+    ...stripped,
+    blocks: cleanedBlocks,
+  };
+}
+
+/**
+ * Re-parse a saved library entry (using rawSourceText if stored, or stripping
+ * stale high-stakes highlight blocks and re-running the tightened classifier).
+ */
+export function reparseLibraryDocument(
+  entry: SavedLibraryDocument
+): SavedLibraryDocument {
+  const resolvedExt = normalizeFileExtension(entry.fileName, entry.fileExtension);
+  const fallbackTitle =
+    (entry.fileName ? stripFileExtension(entry.fileName) : "") || entry.title;
+
+  let baseDoc: AccessibleDocument;
+  if (entry.rawSourceText && resolvedExt === "md") {
+    baseDoc = parseMarkdownToDocument(entry.rawSourceText, fallbackTitle);
+  } else if (entry.rawSourceText && resolvedExt === "txt") {
+    baseDoc = createDocumentFromText(entry.rawSourceText, {
+      title: fallbackTitle,
+      sourceType: entry.sourceType,
+    });
+  } else {
+    baseDoc = stripAllLegacyHighlightBlocks(entry.document);
+  }
+
+  const extraction = extractHighStakesFromDocument(baseDoc);
+  const nextDoc =
+    extraction.kind !== "none"
+      ? prependKeyHighlightsToDocument(baseDoc, extraction)
+      : baseDoc;
+
+  const maxIdx = Math.max(0, nextDoc.blocks.length - 1);
+  const clampedBlockIdx = Math.min(Math.max(0, entry.position.blockIndex), maxIdx);
+  const now = Date.now();
+
+  return {
+    ...entry,
+    title: nextDoc.metadata.title || entry.title,
+    fileExtension: resolvedExt,
+    contentHash:
+      entry.contentHash ??
+      computeContentHash(
+        entry.rawSourceText ?? baseDoc.blocks.map((b) => b.text).join("\n")
+      ),
+    parserVersion: CURRENT_PARSER_VERSION,
+    document: nextDoc,
+    position: {
+      ...entry.position,
+      blockIndex: clampedBlockIdx,
+      updatedAt: entry.position.updatedAt || now,
+    },
+    updatedAt: now,
+  };
+}
+
+/**
+ * Auto-upgrade stale cached library entries (missing or older `parserVersion`,
+ * or mismatched file extension) when opened, persisting the upgraded record.
+ */
+export async function upgradeLibraryDocumentIfStale(
+  entry: SavedLibraryDocument
+): Promise<{ entry: SavedLibraryDocument; upgraded: boolean }> {
+  const resolvedExt = normalizeFileExtension(entry.fileName, entry.fileExtension);
+  const needsUpgrade =
+    (entry.parserVersion ?? 0) < CURRENT_PARSER_VERSION ||
+    resolvedExt !== entry.fileExtension;
+
+  const now = Date.now();
+  if (needsUpgrade) {
+    const reparsed = reparseLibraryDocument(entry);
+    const saved = await saveLibraryDocument({
+      ...reparsed,
+      lastOpenedAt: now,
+      updatedAt: now,
+    });
+    return { entry: saved, upgraded: true };
+  }
+
+  const touched = await saveLibraryDocument({
+    ...entry,
+    lastOpenedAt: now,
+    updatedAt: entry.updatedAt,
+  });
+  return { entry: touched, upgraded: false };
+}
+
+export interface UpsertImportedLibraryParams {
+  title: string;
+  fileName: string;
+  fileExtension?: string;
+  contentHash: string;
+  rawSourceText?: string;
+  document: AccessibleDocument;
+  now?: number;
+}
+
+/**
+ * Deduplicate re-imports by normalized filename + contentHash; if the same
+ * filename is re-imported with modified content, preserve both and disambiguate
+ * with the import timestamp.
+ */
+export async function upsertImportedLibraryDocument(
+  params: UpsertImportedLibraryParams
+): Promise<{
+  entry: SavedLibraryDocument;
+  deduplicated: boolean;
+  disambiguated: boolean;
+}> {
+  const now = params.now ?? Date.now();
+  const resolvedExt = normalizeFileExtension(params.fileName, params.fileExtension);
+  const normName = params.fileName.trim().toLowerCase();
+  const existingList = await listLibraryDocuments();
+  const sameNameEntries = existingList.filter(
+    (item) => (item.fileName ?? "").trim().toLowerCase() === normName
+  );
+
+  const exactMatch = sameNameEntries.find((item) => {
+    if (item.contentHash && item.contentHash === params.contentHash) {
+      return true;
+    }
+    if (!item.contentHash) {
+      const stripped = stripAllLegacyHighlightBlocks(item.document);
+      const legacyTextHash = computeContentHash(
+        stripped.blocks.map((b) => b.text).join("\n")
+      );
+      return legacyTextHash === params.contentHash;
+    }
+    return false;
+  });
+
+  if (exactMatch) {
+    const maxIdx = Math.max(0, params.document.blocks.length - 1);
+    const clampedBlockIdx = Math.min(
+      Math.max(0, exactMatch.position.blockIndex),
+      maxIdx
+    );
+    const updated: SavedLibraryDocument = {
+      ...exactMatch,
+      title: params.title || exactMatch.title,
+      fileName: params.fileName,
+      fileExtension: resolvedExt,
+      contentHash: params.contentHash,
+      rawSourceText: params.rawSourceText ?? exactMatch.rawSourceText,
+      parserVersion: CURRENT_PARSER_VERSION,
+      document: params.document,
+      position: {
+        ...exactMatch.position,
+        blockIndex: clampedBlockIdx,
+        updatedAt: now,
+      },
+      lastOpenedAt: now,
+      updatedAt: now,
+    };
+    const saved = await saveLibraryDocument(updated);
+    return { entry: saved, deduplicated: true, disambiguated: false };
+  }
+
+  const disambiguated = sameNameEntries.length > 0;
+  let finalTitle = params.title || stripFileExtension(params.fileName) || params.fileName;
+  if (disambiguated) {
+    const stamped = `${finalTitle} (${formatImportTimestamp(now)})`;
+    const titleExists = sameNameEntries.some((item) => item.title === stamped);
+    finalTitle = titleExists ? `${stamped} #${sameNameEntries.length + 1}` : stamped;
+  }
+
+  const created: SavedLibraryDocument = {
+    id: createLibraryDocumentId("file"),
+    title: finalTitle,
+    sourceType: "file",
+    fileName: params.fileName,
+    fileExtension: resolvedExt,
+    contentHash: params.contentHash,
+    rawSourceText: params.rawSourceText,
+    parserVersion: CURRENT_PARSER_VERSION,
+    document: params.document,
+    position: { blockIndex: 0, sentenceIndex: 0, updatedAt: now },
+    bookmarks: [],
+    createdAt: now,
+    lastOpenedAt: now,
+    updatedAt: now,
+  };
+  const saved = await saveLibraryDocument(created);
+  return { entry: saved, deduplicated: false, disambiguated };
 }
 
 const memoryFallback = new Map<string, SavedLibraryDocument>();
