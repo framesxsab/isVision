@@ -9,29 +9,24 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variants = {
   primary: [
-    "text-white font-semibold",
-    "bg-gradient-to-b from-primary-400 to-primary-600",
-    "hover:from-primary-300 hover:to-primary-500",
-    "active:from-primary-500 active:to-primary-700",
-    "shadow-[0_4px_14px_-4px_rgba(251,146,60,0.5),inset_0_1px_0_rgba(255,255,255,0.18)]",
-    "ring-1 ring-primary-300/30",
+    "bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] active:bg-[var(--accent-primary-active)]",
+    "text-[var(--accent-primary-ink)] font-semibold",
+    "border border-transparent",
   ].join(" "),
   secondary: [
-    "text-stone-50 font-medium",
+    "text-stone-100 font-medium",
     "bg-surface-2 hover:bg-surface-3 active:bg-surface-4",
     "border border-surface-border",
-    "shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
   ].join(" "),
   ghost: [
-    "bg-transparent hover:bg-white/5 active:bg-white/10",
-    "text-stone-200 font-medium",
+    "bg-transparent hover:bg-surface-2 active:bg-surface-3",
+    "text-stone-200 hover:text-white font-medium",
+    "border border-transparent",
   ].join(" "),
   danger: [
     "text-white font-semibold",
-    "bg-gradient-to-b from-rose-500 to-rose-700",
-    "hover:from-rose-400 hover:to-rose-600",
-    "shadow-[0_4px_14px_-4px_rgba(244,63,94,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]",
-    "ring-1 ring-rose-300/25",
+    "bg-rose-700 hover:bg-rose-600 active:bg-rose-800",
+    "border border-rose-500/40",
   ].join(" "),
 };
 
@@ -56,9 +51,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       className={`
         min-h-touch min-w-touch
         rounded-xl
-        transition-all duration-150
+        transition-colors duration-150
         focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
-        disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none
+        disabled:opacity-50 disabled:cursor-not-allowed
         ${variants[variant]}
         ${sizes[size]}
         ${className}

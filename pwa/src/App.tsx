@@ -5,7 +5,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { KioskSessionBar } from "@/components/KioskSessionBar";
-import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { Skeleton } from "@/components/Skeleton";
 import { TabBar } from "@/components/TabBar";
 import { VoiceFab } from "@/components/VoiceFab";
 import { useSettingsStore } from "@/core/store/settingsStore";
@@ -37,8 +37,14 @@ const PersonalVaultPage = lazy(() => import("@/modules/vault/PersonalVaultPage")
 
 function PageLoader() {
   return (
-    <div className="min-h-screen flex items-center justify-center">
-      <LoadingSpinner label="Loading page..." size="lg" />
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 pb-8 space-y-6">
+      <div
+        aria-hidden="true"
+        className="h-7 w-40 rounded-lg bg-surface-2 motion-safe:animate-pulse"
+      />
+      <div className="rounded-2xl border border-surface-border bg-surface-1 p-5">
+        <Skeleton label="Loading page" lines={4} />
+      </div>
     </div>
   );
 }
@@ -75,6 +81,13 @@ export default function App() {
       document.documentElement.classList.remove("kiosk-active");
     };
   }, [kioskMode]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("high-contrast", highContrast);
+    return () => {
+      document.documentElement.classList.remove("high-contrast");
+    };
+  }, [highContrast]);
 
   // F6 global hotkey to activate voice commands from any page
   useGlobalVoiceHotkey();

@@ -19,11 +19,12 @@ import {
 import { Button } from "@/components/Button";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { Skeleton } from "@/components/Skeleton";
+import { PageShell } from "@/components/PageShell";
 import {
-  IconArrowLeft,
   IconBraille,
   IconPlay,
   IconPause,
+  IconSettings,
   IconSkipForward,
   IconSkipBack,
 } from "@/components/Icons";
@@ -104,6 +105,7 @@ export default function ReaderPage() {
   } | null>(null);
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrProgressText, setOcrProgressText] = useState("");
+  const [ocrProgress, setOcrProgress] = useState<{ page: number; total: number } | null>(null);
   const ocrAbortRef = useRef<AbortController | null>(null);
   const announce = useAnnounce();
 
@@ -216,6 +218,7 @@ export default function ReaderPage() {
       setPendingScannedPdf(null);
       setImportError(null);
       setOcrProgressText("");
+      setOcrProgress(null);
       setClinicalSummaryOpen(false);
     }
     window.addEventListener(KIOSK_WIPE_EVENT, handleKioskWipe);
@@ -595,6 +598,7 @@ export default function ReaderPage() {
       setImportError(null);
       setPendingScannedPdf(null);
       setOcrProgressText("");
+      setOcrProgress(null);
       try {
         const ext = getFileExtension(file.name);
         let pdfBytes: Uint8Array | null = null;
@@ -679,6 +683,7 @@ export default function ReaderPage() {
     ocrAbortRef.current = abort;
     setOcrRunning(true);
     setImportError(null);
+    setOcrProgress({ page: 0, total: pendingScannedPdf.pageCount });
     setOcrProgressText("Starting on-device Offline OCR...");
     announce("Starting on-device Offline OCR.", "polite");
 
@@ -688,6 +693,7 @@ export default function ReaderPage() {
         title: pendingScannedPdf.title,
         signal: abort.signal,
         onProgress: (page, total) => {
+          setOcrProgress({ page, total });
           const msg = `Running Offline OCR: page ${page} of ${total}...`;
           setOcrProgressText(msg);
           announce(msg, "polite");
@@ -734,6 +740,7 @@ export default function ReaderPage() {
       }
     } finally {
       setOcrRunning(false);
+      setOcrProgress(null);
       if (ocrAbortRef.current === abort) {
         ocrAbortRef.current = null;
       }
@@ -890,54 +897,10 @@ export default function ReaderPage() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface-0">
-      {/* Toolbar */}
-      <header
-        style={{ top: "var(--kiosk-bar-height, 0px)" }}
-        className="sticky z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3"
-      >
-        <div className="flex items-center justify-between max-w-2xl mx-auto">
-          <Button variant="ghost" onClick={() => navigate("/")} aria-label="Go back to home">
-            <IconArrowLeft className="w-5 h-5 inline mr-1" /> Back
-          </Button>
-          <h1
-            tabIndex={-1}
-            className="text-lg font-bold text-white rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
-          >
-            Reader
-          </h1>
-          <div className="w-20" />
-        </div>
-      </header>
-
-      {/* URL Input */}
-      <form onSubmit={handleSubmit} className="px-4 py-4 border-b border-gray-800 bg-surface-1">
-        <div className="flex gap-2 max-w-2xl mx-auto">
-          <label htmlFor="url-input" className="sr-only">
-            Enter a URL to read
-          </label>
-          <input
-            id="url-input"
-            type="url"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="Paste a URL here..."
-            className="flex-1 bg-gray-800 text-white border border-gray-600 rounded-xl px-4 py-3 min-h-touch focus:ring-2 focus:ring-primary-400 focus:outline-none"
-            aria-label="URL to read"
-            aria-describedby="url-hint"
-          />
-          <span id="url-hint" className="sr-only">
-            Paste a webpage URL to read it accessibly
-          </span>
-          <Button type="submit" disabled={isLoading || !urlInput.trim()}>
-            {isLoading ? "Loading..." : "Load"}
-          </Button>
-        </div>
-      </form>
-
-      {/* Local File Import (Drag & Drop + Accessible Picker) */}
+    <PageShell title="Reader" accent="amber">
+      {/* Compact Source Bar (URL + Local File Drag & Drop / Import) */}
       <section
-        aria-labelledby="reader-import-heading"
+        aria-label="Document source"
         onDragOver={(e) => {
           e.preventDefault();
           setIsDragOver(true);
@@ -949,56 +912,90 @@ export default function ReaderPage() {
           const dropped = e.dataTransfer?.files?.[0];
           void handleImportFile(dropped);
         }}
-        className={`px-4 py-3 border-b border-gray-800 transition-colors ${
-          isDragOver ? "bg-primary-900/30 border-primary-400" : "bg-surface-1/60"
+        className={`px-4 sm:px-6 py-3 border-b border-surface-border transition-colors ${
+          isDragOver ? "bg-surface-2 border-amber-400/60" : "bg-surface-1"
         }`}
       >
-        <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 id="reader-import-heading" className="text-sm font-semibold text-stone-100">
-              Import Local File
-            </h2>
-            <p id="reader-file-hint" className="text-xs text-stone-300 mt-0.5">
-              Drop a file here or choose .md, .txt, .html, .docx, .epub, .pdf, or source code. Parsed 100% offline.
-            </p>
+        <div className="max-w-3xl mx-auto space-y-1.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <form onSubmit={handleSubmit} className="flex flex-1 gap-2 min-w-0">
+              <label htmlFor="url-input" className="sr-only">
+                Enter a URL to read
+              </label>
+              <input
+                id="url-input"
+                type="url"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="Paste a URL here..."
+                className="flex-1 min-w-0 bg-surface-2 text-stone-50 border border-surface-border rounded-xl px-4 py-3 min-h-touch placeholder:text-stone-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-400 focus:outline-none"
+                aria-label="URL to read"
+                aria-describedby="url-hint"
+              />
+              <span id="url-hint" className="sr-only">
+                Paste a webpage URL to read it accessibly
+              </span>
+              <Button type="submit" disabled={isLoading || !urlInput.trim()}>
+                {isLoading ? "Loading..." : "Load"}
+              </Button>
+            </form>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                ref={fileInputRef}
+                id="reader-file-input"
+                type="file"
+                accept={FILE_INPUT_ACCEPT}
+                aria-describedby="reader-file-hint"
+                onChange={(e) => void handleImportFile(e.target.files?.[0])}
+                className="sr-only"
+              />
+              <label htmlFor="reader-file-input" className="sr-only">
+                Choose a local document to import
+              </label>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isImporting}
+                onClick={() => fileInputRef.current?.click()}
+                data-testid="reader-import-button"
+                className="w-full sm:w-auto"
+              >
+                {isImporting ? "Importing..." : "Import File"}
+              </Button>
+            </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <input
-              ref={fileInputRef}
-              id="reader-file-input"
-              type="file"
-              accept={FILE_INPUT_ACCEPT}
-              aria-describedby="reader-file-hint"
-              onChange={(e) => void handleImportFile(e.target.files?.[0])}
-              className="sr-only"
-            />
-            <label
-              htmlFor="reader-file-input"
-              className="sr-only"
-            >
-              Choose a local document to import
-            </label>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={isImporting}
-              onClick={() => fileInputRef.current?.click()}
-              data-testid="reader-import-button"
-            >
-              {isImporting ? "Importing..." : "Import File"}
-            </Button>
-          </div>
+
+          <p id="reader-file-hint" className="text-xs text-stone-300">
+            Paste a URL, drop a file, or import .md, .txt, .html, .docx, .epub, .pdf, or code — parsed 100% offline.
+          </p>
+
+          {isImporting && (
+            <div className="pt-1 space-y-1">
+              <div className="flex items-center justify-between text-xs text-amber-200" role="status" aria-live="polite">
+                <span>Importing and structuring local document...</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-surface-3 overflow-hidden">
+                <div
+                  role="progressbar"
+                  aria-label="Importing local file"
+                  data-testid="reader-import-progress"
+                  className="h-full w-2/3 rounded-full bg-[var(--accent-primary)] motion-safe:animate-pulse"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
       {/* Untagged PDF notice */}
       {doc?.metadata?.pdfStructure === "untagged" && (
         <div
-          className="px-4 py-2.5 bg-surface-2 border-b border-surface-border"
+          className="px-4 sm:px-6 py-2.5 bg-surface-2 border-b border-surface-border"
           role="status"
           data-testid="reader-pdf-untagged-notice"
         >
-          <p className="max-w-2xl mx-auto text-xs text-stone-200">
+          <p className="max-w-3xl mx-auto text-xs text-stone-200">
             Untagged PDF imported in visual reading order. Headings and layout may be approximate.
           </p>
         </div>
@@ -1008,40 +1005,69 @@ export default function ReaderPage() {
       {pendingScannedPdf && (
         <section
           aria-labelledby="reader-scanned-pdf-heading"
-          className="px-4 py-3 bg-amber-950/30 border-b border-amber-700/50"
+          className="px-4 sm:px-6 py-3 bg-amber-950/30 border-b border-amber-500/40"
           data-testid="reader-scanned-pdf-panel"
         >
-          <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h2 id="reader-scanned-pdf-heading" className="text-sm font-semibold text-amber-200">
-                Scanned PDF Detected ({pendingScannedPdf.pageCount} {pendingScannedPdf.pageCount === 1 ? "page" : "pages"})
-              </h2>
-              <p className="text-xs text-stone-200 mt-0.5">
-                {ocrProgressText ||
-                  "No embedded text layer found. Run Offline OCR on-device (up to 10 pages per run, zero network calls)."}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={ocrRunning}
-                onClick={() => void handleRunPdfOcr()}
-                data-testid="reader-pdf-run-ocr"
-              >
-                {ocrRunning ? "Running OCR..." : "Run Offline OCR (On-Device)"}
-              </Button>
-              {ocrRunning && (
+          <div className="max-w-3xl mx-auto space-y-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 id="reader-scanned-pdf-heading" className="text-sm font-semibold text-amber-200">
+                  Scanned PDF Detected ({pendingScannedPdf.pageCount}{" "}
+                  {pendingScannedPdf.pageCount === 1 ? "page" : "pages"})
+                </h2>
+                <p className="text-xs text-stone-200 mt-0.5">
+                  {ocrProgressText ||
+                    "No embedded text layer found. Run Offline OCR on-device (up to 10 pages per run, zero network calls)."}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
                 <Button
                   type="button"
-                  variant="ghost"
-                  onClick={handleCancelPdfOcr}
-                  data-testid="reader-pdf-cancel-ocr"
+                  variant="secondary"
+                  disabled={ocrRunning}
+                  onClick={() => void handleRunPdfOcr()}
+                  data-testid="reader-pdf-run-ocr"
                 >
-                  Cancel
+                  {ocrRunning ? "Running OCR..." : "Run Offline OCR (On-Device)"}
                 </Button>
-              )}
+                {ocrRunning && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={handleCancelPdfOcr}
+                    data-testid="reader-pdf-cancel-ocr"
+                  >
+                    Cancel
+                  </Button>
+                )}
+              </div>
             </div>
+
+            {ocrRunning && (
+              <div className="w-full h-1.5 rounded-full bg-surface-3 overflow-hidden">
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={ocrProgress?.total ?? pendingScannedPdf.pageCount}
+                  aria-valuenow={ocrProgress?.page ?? 0}
+                  aria-label={ocrProgressText || "Running Offline OCR"}
+                  className="h-full rounded-full bg-[var(--accent-primary)] transition-opacity duration-150"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.max(
+                        8,
+                        Math.round(
+                          ((ocrProgress?.page ?? 0) /
+                            Math.max(1, ocrProgress?.total ?? pendingScannedPdf.pageCount)) *
+                            100
+                        )
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            )}
           </div>
           {ocrProgressText && (
             <div
@@ -1059,13 +1085,13 @@ export default function ReaderPage() {
       {/* Import Error (aria-live assertive) */}
       {importError && (
         <div
-          className="px-4 py-3 bg-red-900/40 border-b border-red-700"
+          className="px-4 sm:px-6 py-3 bg-rose-950/50 border-b border-rose-500/40"
           role="alert"
           aria-live="assertive"
           data-testid="reader-import-error"
         >
-          <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-            <p className="text-red-200 text-sm">{importError}</p>
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+            <p className="text-rose-200 text-sm">{importError}</p>
             <Button
               type="button"
               variant="ghost"
@@ -1080,9 +1106,9 @@ export default function ReaderPage() {
 
       {/* Error */}
       {error && (
-        <div className="px-4 py-3 bg-red-900/30 border-b border-red-800" role="alert">
-          <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center gap-3">
-            <p className="text-red-300 flex-1 text-sm">{error}</p>
+        <div className="px-4 sm:px-6 py-3 bg-rose-950/40 border-b border-rose-500/40" role="alert">
+          <div className="max-w-3xl mx-auto flex flex-col sm:flex-row sm:items-center gap-3">
+            <p className="text-rose-200 flex-1 text-sm">{error}</p>
             <Button
               variant="secondary"
               onClick={retryLastLoad}
@@ -1096,26 +1122,23 @@ export default function ReaderPage() {
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="flex-1 px-4 py-6 overflow-y-auto">
-        <div className="max-w-2xl mx-auto">
+      {/* Main Content Area (Natural Page Scroll) */}
+      <div className="flex-1 px-4 sm:px-6 py-6">
+        <div className="max-w-3xl mx-auto">
           {title && (
-            <div className="mb-4 pb-2 border-b border-surface-border/60">
-              <h2 className="text-2xl font-bold text-white mb-1">{title}</h2>
+            <div className="mb-4 pb-3 border-b border-surface-border">
+              <h2 className="text-2xl font-bold text-stone-50 mb-1.5">{title}</h2>
               {doc?.metadata?.parserPluginName && (
                 <p
                   aria-hidden="true"
                   data-testid="reader-parser-plugin-badge"
-                  className="inline-flex items-center px-2.5 py-0.5 mb-1.5 rounded-full text-xs font-medium bg-sky-950/60 text-sky-200 border border-sky-400/40"
+                  className="inline-flex items-center px-2.5 py-0.5 mb-1.5 rounded-full text-xs font-medium bg-surface-2 text-amber-200 border border-surface-border"
                 >
                   Structured with {doc.metadata.parserPluginName}
                 </p>
               )}
               {chunks.length > 0 && (
-                <p
-                  className="text-xs text-gray-400"
-                  aria-hidden="true"
-                >
+                <p className="text-xs text-stone-300" aria-hidden="true">
                   ≈ {readingTimeLabel} read • {doc?.blocks.length ?? chunks.length} structured blocks
                 </p>
               )}
@@ -1163,25 +1186,25 @@ export default function ReaderPage() {
               </div>
 
               {/* STEM & Reading Preferences Accordion */}
-              <details className="bg-gray-900/60 rounded-xl p-3 border border-gray-800 text-xs">
-                <summary className="text-stone-300 font-medium cursor-pointer min-h-touch flex items-center gap-2">
-                  <span aria-hidden="true">⚙️</span>
-                  <span>Reading & STEM Speech Preferences</span>
+              <details className="bg-surface-1 rounded-xl p-3 border border-surface-border text-xs">
+                <summary className="text-stone-200 font-medium cursor-pointer min-h-touch flex items-center gap-2 list-none [&::-webkit-details-marker]:hidden rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
+                  <IconSettings className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>Reading &amp; STEM Speech Preferences</span>
                 </summary>
-                <div className="mt-3 pt-3 border-t border-gray-800 space-y-3">
+                <div className="mt-3 pt-3 border-t border-surface-border space-y-3">
                   {/* Verbosity */}
                   <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Speech verbosity level">
-                    <span className="text-stone-400 min-w-[70px]">Verbosity:</span>
+                    <span className="text-stone-300 min-w-[70px]">Verbosity:</span>
                     {(["concise", "standard", "detailed"] as ReaderVerbosity[]).map((lvl) => (
                       <button
                         key={lvl}
                         type="button"
                         onClick={() => setVerbosity(lvl)}
                         aria-pressed={verbosity === lvl}
-                        className={`min-h-touch px-3 py-1.5 rounded capitalize border transition-colors ${
+                        className={`min-h-touch px-3 py-1.5 rounded-lg capitalize border transition-colors ${
                           verbosity === lvl
-                            ? "bg-primary-600 border-primary-500 text-white font-bold"
-                            : "bg-surface-2 text-stone-300 border-surface-border hover:bg-surface-3"
+                            ? "bg-surface-3 border-amber-400/60 text-amber-200 font-bold"
+                            : "bg-surface-2 text-stone-200 border-surface-border hover:bg-surface-3"
                         }`}
                       >
                         {lvl}
@@ -1191,17 +1214,17 @@ export default function ReaderPage() {
 
                   {/* Code Speech Mode */}
                   <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Code speech mode">
-                    <span className="text-stone-400 min-w-[70px]">Code Speech:</span>
+                    <span className="text-stone-300 min-w-[70px]">Code Speech:</span>
                     {(["natural", "detailed"] as CodeSpeechMode[]).map((mode) => (
                       <button
                         key={mode}
                         type="button"
                         onClick={() => setCodeSpeechMode(mode)}
                         aria-pressed={codeSpeechMode === mode}
-                        className={`min-h-touch px-3 py-1.5 rounded capitalize border transition-colors ${
+                        className={`min-h-touch px-3 py-1.5 rounded-lg capitalize border transition-colors ${
                           codeSpeechMode === mode
-                            ? "bg-primary-600 border-primary-500 text-white font-bold"
-                            : "bg-surface-2 text-stone-300 border-surface-border hover:bg-surface-3"
+                            ? "bg-surface-3 border-amber-400/60 text-amber-200 font-bold"
+                            : "bg-surface-2 text-stone-200 border-surface-border hover:bg-surface-3"
                         }`}
                       >
                         {mode}
@@ -1215,18 +1238,21 @@ export default function ReaderPage() {
                       type="button"
                       onClick={toggleSentenceMode}
                       aria-pressed={sentenceMode}
-                      className={`min-h-touch px-3 py-1.5 rounded font-medium border ${
+                      className={`min-h-touch px-3 py-1.5 rounded-lg font-medium border transition-colors ${
                         sentenceMode
-                          ? "bg-primary-600 border-primary-500 text-white"
-                          : "bg-surface-2 text-stone-300 border-surface-border hover:bg-surface-3"
+                          ? "bg-surface-3 border-amber-400/60 text-amber-200"
+                          : "bg-surface-2 text-stone-200 border-surface-border hover:bg-surface-3"
                       }`}
                     >
                       {sentenceMode ? "Sentence Mode (Active)" : "Sentence Mode (Off)"}
                     </button>
 
                     <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-                      <span className="text-stone-400">Speed:</span>
+                      <label htmlFor="reader-speed-slider" className="text-stone-300">
+                        Speed:
+                      </label>
                       <input
+                        id="reader-speed-slider"
                         type="range"
                         min="0.5"
                         max="2.5"
@@ -1234,9 +1260,11 @@ export default function ReaderPage() {
                         value={speechRate}
                         onChange={(e) => setSpeechRate(parseFloat(e.target.value))}
                         aria-label="Reading speed"
-                        className="flex-1 accent-primary-500 min-h-touch cursor-pointer"
+                        className="flex-1 min-h-touch cursor-pointer"
                       />
-                      <span className="font-mono text-stone-300 w-10 text-right">{speechRate.toFixed(1)}x</span>
+                      <span className="font-mono text-stone-200 w-10 text-right">
+                        {speechRate.toFixed(1)}x
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1258,8 +1286,8 @@ export default function ReaderPage() {
 
           {/* Table of Contents */}
           {headings.length > 0 && (
-            <details className="mb-6 bg-gray-900 rounded-xl p-4 border border-gray-700">
-              <summary className="text-primary-400 font-semibold cursor-pointer min-h-touch flex items-center">
+            <details className="mb-6 bg-surface-1 rounded-xl p-4 border border-surface-border">
+              <summary className="text-amber-300 font-semibold cursor-pointer min-h-touch flex items-center list-none [&::-webkit-details-marker]:hidden rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
                 Table of Contents ({headings.length} headings)
               </summary>
               <nav aria-label="Table of contents" className="mt-3">
@@ -1272,7 +1300,7 @@ export default function ReaderPage() {
                   value={headingFilter}
                   onChange={(e) => setHeadingFilter(e.target.value)}
                   placeholder="Filter headings"
-                  className="w-full bg-gray-800 text-white border border-gray-600 rounded-lg px-3 py-2 mb-2 text-sm"
+                  className="w-full min-h-touch bg-surface-2 text-stone-100 border border-surface-border rounded-xl px-3 py-2 mb-2 text-sm placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-400"
                   aria-describedby="toc-filter-results"
                 />
                 <span id="toc-filter-results" className="sr-only" role="status">
@@ -1282,8 +1310,9 @@ export default function ReaderPage() {
                   {filteredHeadings.map((h) => (
                     <li key={h.id} style={{ paddingLeft: `${(h.level - 1) * 16}px` }}>
                       <button
+                        type="button"
                         onClick={() => jumpToHeading(h.index)}
-                        className="text-left text-gray-300 hover:text-primary-400 py-1 min-h-touch flex items-center w-full rounded focus-visible:ring-2 focus-visible:ring-primary-400"
+                        className="text-left text-stone-200 hover:text-amber-200 py-1 px-2 min-h-touch flex items-center w-full rounded-lg focus-visible:ring-2 focus-visible:ring-primary-400"
                       >
                         {h.text}
                       </button>
@@ -1291,7 +1320,7 @@ export default function ReaderPage() {
                   ))}
                 </ul>
                 {filteredHeadings.length === 0 && (
-                  <p className="text-gray-400 text-sm py-2">
+                  <p className="text-stone-300 text-sm py-2">
                     No headings match “{headingFilter.trim()}”
                   </p>
                 )}
@@ -1317,32 +1346,36 @@ export default function ReaderPage() {
               style={{ fontSize: `${fontSize}px` }}
               aria-label={title || "Structured document content"}
             >
-              {doc.blocks.map((block, idx) => (
-                <AccessibleBlockRenderer
-                  key={block.id || idx}
-                  block={block}
-                  isActive={currentBlockIndex === idx}
-                  activeLineIndex={currentLineIndex}
-                  activeRowIndex={currentRowIndex}
-                  activeColIndex={currentColIndex}
-                  activeMathBreadcrumb={mathBreadcrumb}
-                  activeMathSubLatex={activeMathNode?.latex}
-                  activeMathSubSpeech={activeMathSubSpeech}
-                  isMathZoomed={mathPath.length > 0}
-                  verbosity={verbosity}
-                  codeSpeechMode={codeSpeechMode}
-                  onSelectBlock={() => selectBlock(idx)}
-                />
-              ))}
+              {doc.blocks.map((block, idx) => {
+                const isActive = currentBlockIndex === idx;
+                return (
+                  <AccessibleBlockRenderer
+                    key={block.id || idx}
+                    block={block}
+                    blockIndex={idx}
+                    isActive={isActive}
+                    activeLineIndex={isActive ? currentLineIndex : undefined}
+                    activeRowIndex={isActive ? currentRowIndex : undefined}
+                    activeColIndex={isActive ? currentColIndex : undefined}
+                    activeMathBreadcrumb={isActive ? mathBreadcrumb : undefined}
+                    activeMathSubLatex={isActive ? activeMathNode?.latex : undefined}
+                    activeMathSubSpeech={isActive ? activeMathSubSpeech : undefined}
+                    isMathZoomed={isActive && mathPath.length > 0}
+                    verbosity={verbosity}
+                    codeSpeechMode={codeSpeechMode}
+                    onSelectBlock={selectBlock}
+                  />
+                );
+              })}
             </article>
           ) : (
             !isLoading && !error && (
-              <div className="text-center text-gray-400 py-20" role="status" aria-live="polite">
-                <p className="text-xl mb-2">Enter a URL above to start reading</p>
-                <p className="text-sm">
-                  Paste any webpage address into the box at the top, or preload content from AI Vision.
+              <div className="text-center text-stone-300 py-16" role="status" aria-live="polite">
+                <p className="text-xl text-stone-100 mb-2">Enter a URL or import a file to start reading</p>
+                <p className="text-sm text-stone-300">
+                  Paste any webpage address above, import a document, or preload content from AI Vision.
                 </p>
-                <p className="text-sm mt-3 text-stone-400">
+                <p className="text-sm mt-3 text-stone-300">
                   Shortcuts: Space = play/pause, ←→ = sections, H = next heading, Shift+H = prev heading, Esc = home
                 </p>
               </div>
@@ -1368,7 +1401,7 @@ export default function ReaderPage() {
                     <button
                       type="button"
                       onClick={() => selectBlock(bm.blockIndex)}
-                      className="flex-1 text-left text-sm text-primary-200 hover:text-primary-100 min-h-touch focus-visible:ring-2 focus-visible:ring-primary-400 rounded px-1"
+                      className="flex-1 text-left text-sm text-amber-200 hover:text-amber-100 min-h-touch focus-visible:ring-2 focus-visible:ring-primary-400 rounded px-1"
                     >
                       {bm.label}
                     </button>
@@ -1420,7 +1453,7 @@ export default function ReaderPage() {
                       key={entry.id}
                       className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border px-3 py-3 ${
                         isCurrent
-                          ? "bg-primary-500/10 border-primary-400/50"
+                          ? "bg-surface-2 border-amber-400/50"
                           : "bg-surface-2 border-surface-border"
                       }`}
                       data-testid="reader-library-item"
@@ -1466,17 +1499,17 @@ export default function ReaderPage() {
 
       {/* Floating Sticky Reading Controls - Slim & Focused */}
       {chunks.length > 0 && (
-        <div className="sticky bottom-above-nav bg-gray-900/95 backdrop-blur border-t border-gray-700 px-4 py-2.5 z-20">
-          <div className="max-w-2xl mx-auto space-y-2">
+        <div className="sticky bottom-above-nav bg-surface-0 border-t border-surface-border px-4 sm:px-6 py-2.5 z-20">
+          <div className="max-w-3xl mx-auto space-y-2">
             {/* Contextual Technical Controls: Code Lines (only when code block is active) */}
             {isCodeActive && (
               <div
-                className="flex items-center justify-center gap-2 p-1 rounded-lg bg-gray-950 border border-primary-800/60 text-xs text-stone-200"
+                className="flex items-center justify-center gap-2 p-1 rounded-lg bg-surface-1 border border-surface-border text-xs text-stone-200"
                 role="group"
                 aria-label="Code line navigation"
                 data-testid="code-nav-controls"
               >
-                <span className="font-mono text-primary-300 mr-2">
+                <span className="font-mono text-amber-300 mr-2">
                   Line {currentLineIndex + 1}
                 </span>
                 <button
@@ -1502,12 +1535,12 @@ export default function ReaderPage() {
             {/* Contextual Technical Controls: Table Cells (only when table block is active) */}
             {isTableActive && (
               <div
-                className="flex items-center justify-center gap-2 p-1 rounded-lg bg-gray-950 border border-primary-800/60 text-xs text-stone-200"
+                className="flex items-center justify-center gap-2 p-1 rounded-lg bg-surface-1 border border-surface-border text-xs text-stone-200"
                 role="group"
                 aria-label="Table grid navigation"
                 data-testid="table-nav-controls"
               >
-                <span className="font-mono text-primary-300 mr-1">
+                <span className="font-mono text-amber-300 mr-1">
                   Row {currentRowIndex + 1}, Col {currentColIndex + 1}
                 </span>
                 <button
@@ -1548,13 +1581,13 @@ export default function ReaderPage() {
             {/* Contextual Technical Controls: Structural Math Sub-Expression Navigation */}
             {isMathActive && (
               <div
-                className="flex flex-wrap items-center justify-center gap-2 p-1.5 rounded-lg bg-gray-950 border border-primary-800/60 text-xs text-stone-200"
+                className="flex flex-wrap items-center justify-center gap-2 p-1.5 rounded-lg bg-surface-1 border border-surface-border text-xs text-stone-200"
                 role="group"
                 aria-label="Math sub-expression navigation"
                 data-testid="math-nav-controls"
               >
                 <span
-                  className="font-mono text-primary-300 mr-1"
+                  className="font-mono text-amber-300 mr-1"
                   data-testid="math-breadcrumb"
                 >
                   {mathBreadcrumb || "Full expression, level 0"}
@@ -1617,7 +1650,7 @@ export default function ReaderPage() {
               <button
                 type="button"
                 onClick={prevHeading}
-                className="min-h-touch px-2.5 py-1.5 rounded text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-200 border border-surface-border"
+                className="min-h-touch px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-200 border border-surface-border"
                 aria-label="Previous heading"
                 data-testid="reader-prev-heading"
               >
@@ -1644,7 +1677,7 @@ export default function ReaderPage() {
               <button
                 type="button"
                 onClick={nextHeading}
-                className="min-h-touch px-2.5 py-1.5 rounded text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-200 border border-surface-border"
+                className="min-h-touch px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-200 border border-surface-border"
                 aria-label="Next heading"
                 data-testid="reader-next-heading"
               >
@@ -1664,15 +1697,15 @@ export default function ReaderPage() {
 
             {/* Reading Progress Bar */}
             <div className="pt-0.5">
-              <div className="flex justify-between text-[11px] text-gray-400">
+              <div className="flex justify-between text-[11px] text-stone-300">
                 <span>
                   Section {currentBlockIndex + 1} of {doc?.blocks.length ?? chunks.length} ({activeUnit})
                 </span>
                 <span>{speechRate.toFixed(1)}x speed</span>
               </div>
-              <div className="w-full bg-gray-700 rounded-full h-1.5 mt-0.5">
+              <div className="w-full bg-surface-3 rounded-full h-1.5 mt-0.5">
                 <div
-                  className="bg-primary-500 h-1.5 rounded-full transition-all"
+                  className="bg-[var(--accent-primary)] h-1.5 rounded-full transition-opacity duration-150"
                   style={{
                     width: `${((currentBlockIndex + 1) / ((doc?.blocks.length ?? chunks.length) || 1)) * 100}%`,
                   }}
@@ -1687,6 +1720,6 @@ export default function ReaderPage() {
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

@@ -27,7 +27,7 @@ const accentStyles: Record<CardAccent, {
     iconColor: "text-orange-300",
     rail: "from-orange-400/0 via-orange-400/70 to-orange-400/0",
     ring: "group-hover:ring-orange-400/30",
-    chevron: "text-orange-300/60 group-hover:text-orange-200 group-hover:translate-x-0.5",
+    chevron: "text-orange-300/60 group-hover:text-orange-200",
     meta: "text-orange-300/80",
   },
   yellow: {
@@ -35,7 +35,7 @@ const accentStyles: Record<CardAccent, {
     iconColor: "text-yellow-300",
     rail: "from-yellow-400/0 via-yellow-400/70 to-yellow-400/0",
     ring: "group-hover:ring-yellow-400/30",
-    chevron: "text-yellow-300/60 group-hover:text-yellow-200 group-hover:translate-x-0.5",
+    chevron: "text-yellow-300/60 group-hover:text-yellow-200",
     meta: "text-yellow-300/80",
   },
   amber: {
@@ -43,7 +43,7 @@ const accentStyles: Record<CardAccent, {
     iconColor: "text-amber-300",
     rail: "from-amber-400/0 via-amber-400/70 to-amber-400/0",
     ring: "group-hover:ring-amber-400/30",
-    chevron: "text-amber-300/60 group-hover:text-amber-200 group-hover:translate-x-0.5",
+    chevron: "text-amber-300/60 group-hover:text-amber-200",
     meta: "text-amber-300/80",
   },
   emerald: {
@@ -51,7 +51,7 @@ const accentStyles: Record<CardAccent, {
     iconColor: "text-emerald-300",
     rail: "from-emerald-400/0 via-emerald-400/70 to-emerald-400/0",
     ring: "group-hover:ring-emerald-400/30",
-    chevron: "text-emerald-300/60 group-hover:text-emerald-200 group-hover:translate-x-0.5",
+    chevron: "text-emerald-300/60 group-hover:text-emerald-200",
     meta: "text-emerald-300/80",
   },
   rose: {
@@ -59,7 +59,7 @@ const accentStyles: Record<CardAccent, {
     iconColor: "text-rose-300",
     rail: "from-rose-400/0 via-rose-400/70 to-rose-400/0",
     ring: "group-hover:ring-rose-400/30",
-    chevron: "text-rose-300/60 group-hover:text-rose-200 group-hover:translate-x-0.5",
+    chevron: "text-rose-300/60 group-hover:text-rose-200",
     meta: "text-rose-300/80",
   },
 };
@@ -80,8 +80,8 @@ export function Card({
       className={`
         group relative w-full min-h-touch p-4 sm:p-5
         surface-card border border-surface-border rounded-2xl
-        text-left transition-all duration-200
-        hover:-translate-y-0.5 hover:shadow-card-hover
+        text-left transition-colors duration-150
+        hover:bg-surface-3 hover:border-amber-400/40
         ring-1 ring-white/5 ${a.ring}
         focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
         shadow-card overflow-hidden
@@ -121,7 +121,7 @@ export function Card({
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className={`w-5 h-5 shrink-0 transition-all duration-200 ${a.chevron}`}
+              className={`w-5 h-5 shrink-0 transition-colors duration-150 ${a.chevron}`}
             >
               <path d="M9 6l6 6-6 6" />
             </svg>

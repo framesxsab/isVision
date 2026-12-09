@@ -17,6 +17,7 @@ test.describe("v1.0.0 Phase D.4a — Plugin SDK & Local Vision Model Manager", (
     await skipOnboarding(page);
     await page.goto("/settings");
     await page.waitForLoadState("networkidle");
+    await page.getByTestId("settings-disclosure-sdk").click();
 
     const sdkPanel = page.getByTestId("settings-sdk-models-panel");
     await expect(sdkPanel).toBeVisible();

@@ -43,7 +43,7 @@ export function KioskSessionBar() {
       role="region"
       aria-label="Clinic Kiosk session controls"
       data-testid="kiosk-session-bar"
-      className="sticky top-0 z-40 bg-amber-950/95 backdrop-blur-md border-b border-amber-500/60 px-4 py-2 text-amber-100"
+      className="sticky top-0 z-40 bg-amber-950 border-b border-amber-500/60 px-4 py-2 text-amber-100"
     >
       <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs sm:text-sm font-semibold">

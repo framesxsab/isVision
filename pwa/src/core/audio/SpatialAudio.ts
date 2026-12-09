@@ -117,7 +117,7 @@ class SpatialAudioImpl {
 
     // Resume context if suspended (required after user gesture)
     if (this.ctx.state === "suspended") {
-      this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
 
     const now = this.ctx.currentTime;

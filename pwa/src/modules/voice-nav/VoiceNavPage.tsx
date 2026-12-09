@@ -416,11 +416,11 @@ export default function VoiceNavPage() {
               className={`
                 relative w-36 h-36 lg:w-40 lg:h-40
                 rounded-full flex items-center justify-center
-                transition-all duration-200
+                transition-colors duration-150
                 focus-visible:ring-4 focus-visible:ring-primary-400 focus-visible:ring-offset-4 focus-visible:ring-offset-surface-0
                 ${
                   isListening
-                    ? "bg-rose-500/20 border-2 border-rose-400/60 ring-4 ring-rose-400/20 animate-pulse"
+                    ? "bg-rose-500/20 border-2 border-rose-400/60 ring-4 ring-rose-400/20 motion-safe:animate-pulse"
                     : "bg-primary-500/15 border-2 border-primary-400/50 hover:bg-primary-500/25 hover:border-primary-300/70"
                 }
               `}

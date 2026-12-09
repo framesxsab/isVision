@@ -84,12 +84,10 @@ function BrandMark() {
     <div
       aria-hidden="true"
       className="relative mx-auto mb-6 w-20 h-20 rounded-2xl flex items-center justify-center
-                 bg-gradient-to-br from-primary-400/25 via-primary-500/10 to-yellow-500/15
-                 border border-primary-400/30
-                 shadow-[0_10px_40px_-12px_rgba(251,146,60,0.5),inset_0_1px_0_rgba(255,255,255,0.08)]"
+                 bg-surface-1 border border-amber-400/40
+                 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.65)]"
     >
-      <span className="absolute inset-0 rounded-2xl bg-primary-400/10 blur-xl -z-10" />
-      <svg viewBox="0 0 48 48" className="w-10 h-10 text-primary-200" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <svg viewBox="0 0 48 48" className="w-10 h-10 text-amber-300" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="24" cy="24" r="6" />
         <path d="M4 24c4-8 11-13 20-13s16 5 20 13c-4 8-11 13-20 13S8 32 4 24z" />
       </svg>
@@ -392,10 +390,10 @@ export default function OnboardingPage() {
           {liveMessage}
         </div>
 
-        <div className="text-center mb-10 animate-fade-up">
+        <div className="text-center mb-10 motion-safe:animate-fade-up">
           <BrandMark />
-          <p className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] font-semibold px-3 py-1 rounded-full bg-primary-500/10 text-primary-200 border border-primary-400/25 mb-5">
-            <span className="w-1.5 h-1.5 rounded-full bg-primary-300 animate-pulse-soft" />
+          <p className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] font-semibold px-3 py-1 rounded-full bg-surface-1 text-amber-300 border border-amber-400/30 mb-5">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-300 motion-safe:animate-pulse-soft" />
             Audio-first setup
           </p>
           <h1
@@ -404,14 +402,14 @@ export default function OnboardingPage() {
             className="text-4xl font-bold tracking-tight mb-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:rounded-lg"
           >
             <span className="text-stone-50">is</span>
-            <span className="text-gradient-warm">Visible</span>
+            <span className="text-amber-300">Visible</span>
           </h1>
           <p className="text-lg text-stone-300 leading-relaxed max-w-md mx-auto">
             Start spoken setup to continue with voice guidance, or skip and configure later from Settings.
           </p>
         </div>
 
-        <div className="w-full mb-6 rounded-2xl surface-panel border border-surface-border p-4 animate-fade-up">
+        <div className="w-full mb-6 rounded-2xl surface-panel border border-surface-border p-4 motion-safe:animate-fade-up">
           <label className="flex items-center justify-between gap-4 min-h-touch cursor-pointer rounded-lg px-2 py-1 focus-within:ring-2 focus-within:ring-primary-400 focus-within:ring-offset-2 focus-within:ring-offset-surface-0">
             <div className="flex-1 min-w-0 text-left">
               <span className="text-stone-50 font-medium block">Screen Reader Mode</span>
@@ -438,17 +436,17 @@ export default function OnboardingPage() {
               />
               <span
                 aria-hidden="true"
-                className="pointer-events-none block w-12 h-7 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
+                className="pointer-events-none block w-12 h-7 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-amber-500/40 peer-checked:border-amber-400/70 transition-colors"
               />
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute top-1 left-1 w-5 h-5 rounded-full bg-stone-400 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-all duration-200"
+                className="pointer-events-none absolute top-1 left-1 w-5 h-5 rounded-full bg-stone-400 peer-checked:bg-amber-200 peer-checked:translate-x-5 transition-[transform,background-color] duration-150"
               />
             </span>
           </label>
         </div>
 
-        <div className="w-full space-y-3 animate-fade-up">
+        <div className="w-full space-y-3 motion-safe:animate-fade-up">
           <Button
             onClick={handleFastStartScreenReader}
             size="lg"
@@ -488,9 +486,9 @@ export default function OnboardingPage() {
       </div>
 
       {/* Step counter + progress dots */}
-      <div className="w-full mb-8 animate-fade-up">
+      <div className="w-full mb-8 motion-safe:animate-fade-up">
         <div className="flex items-center justify-between mb-3">
-          <span className="text-xs uppercase tracking-[0.18em] font-semibold text-primary-300">
+          <span className="text-xs uppercase tracking-[0.18em] font-semibold text-amber-300">
             Step {step + 1} of {steps.length}
           </span>
           <button
@@ -514,18 +512,14 @@ export default function OnboardingPage() {
               key={i}
               aria-hidden="true"
               className={`h-1.5 flex-1 rounded-full transition-colors duration-300 ${
-                i < step
-                  ? "bg-primary-400"
-                  : i === step
-                    ? "bg-primary-400 shadow-[0_0_12px_rgba(251,146,60,0.5)]"
-                    : "bg-surface-3"
+                i <= step ? "bg-[var(--accent-primary)]" : "bg-surface-3"
               }`}
             />
           ))}
         </div>
       </div>
 
-      <div className="text-center mb-10 animate-fade-up">
+      <div className="text-center mb-10 motion-safe:animate-fade-up">
         <BrandMark />
         <h1
           ref={stepHeadingRef}
@@ -538,7 +532,7 @@ export default function OnboardingPage() {
       </div>
 
       {currentStep.id === "welcome" && (
-        <div className="w-full mb-8 rounded-2xl surface-panel border border-surface-border p-4 animate-fade-up">
+        <div className="w-full mb-8 rounded-2xl surface-panel border border-surface-border p-4 motion-safe:animate-fade-up">
           <label className="flex items-center justify-between gap-4 min-h-touch cursor-pointer rounded-lg px-2 py-1 focus-within:ring-2 focus-within:ring-primary-400 focus-within:ring-offset-2 focus-within:ring-offset-surface-0">
             <div className="flex-1 min-w-0 text-left">
               <span className="text-stone-50 font-medium block">Screen Reader Mode</span>
@@ -565,11 +559,11 @@ export default function OnboardingPage() {
               />
               <span
                 aria-hidden="true"
-                className="pointer-events-none block w-12 h-7 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
+                className="pointer-events-none block w-12 h-7 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-amber-500/40 peer-checked:border-amber-400/70 transition-colors"
               />
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute top-1 left-1 w-5 h-5 rounded-full bg-stone-400 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-all duration-200"
+                className="pointer-events-none absolute top-1 left-1 w-5 h-5 rounded-full bg-stone-400 peer-checked:bg-amber-200 peer-checked:translate-x-5 transition-[transform,background-color] duration-150"
               />
             </span>
           </label>

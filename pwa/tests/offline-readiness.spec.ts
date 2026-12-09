@@ -62,6 +62,7 @@ test.describe("Offline behaviour", () => {
     await page.goto("/settings");
     await page.waitForLoadState("networkidle");
     await waitForServiceWorker(page);
+    await page.getByTestId("settings-disclosure-offline").click();
 
     // Trigger a fresh check so the panel reflects the post-install cache.
     await page.getByRole("button", { name: "Check offline readiness" }).click();

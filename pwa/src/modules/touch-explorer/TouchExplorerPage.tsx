@@ -371,7 +371,7 @@ export default function TouchExplorerPage() {
           {lastDescription && (
             <div
               style={{ top: "calc(var(--kiosk-bar-height, 0px) + 53px)" }}
-              className="sticky z-20 bg-primary-500/15 border-b border-primary-400/20 backdrop-blur px-4 py-2 text-center"
+              className="sticky z-20 bg-surface-1 border-b border-amber-400/30 px-4 py-2 text-center"
               role="status"
               aria-live="polite"
             >

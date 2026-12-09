@@ -86,7 +86,7 @@ export function TabBar() {
     <nav
       aria-label="Main navigation"
       className="fixed left-0 right-0 z-40 pointer-events-none"
-      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)" }}
+      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + var(--bottom-nav-offset, 12px))" }}
     >
       <div
         ref={containerRef}
@@ -94,41 +94,42 @@ export function TabBar() {
       >
         <div
           className="
+            tabbar-pill
             relative
             flex items-center justify-between gap-1
-            rounded-full
-            bg-surface-1/95 backdrop-blur-xl
+            rounded-2xl
+            bg-surface-1
             border border-surface-border
-            shadow-[0_10px_40px_-10px_rgba(0,0,0,0.75)]
-            px-2 py-1.5
+            shadow-[0_6px_20px_-8px_rgba(0,0,0,0.65)]
+            px-1.5 py-1.5
           "
         >
           <ul
             aria-label="Primary navigation"
-            className="flex flex-1 items-stretch justify-around gap-1 list-none m-0 p-0"
+            className="flex flex-1 min-w-0 items-stretch justify-around gap-1 list-none m-0 p-0"
           >
             {PRIMARY_NAV_ITEMS.map((tab) => {
               const isActive = location.pathname === tab.path;
               return (
-                <li key={tab.path} className="flex-1 flex">
+                <li key={tab.path} className="flex-1 min-w-0 flex">
                   <button
                     type="button"
                     data-primary-nav-item="true"
                     onClick={() => navigate(tab.path)}
                     className={`
-                      relative flex-1 flex items-center justify-center gap-1.5 sm:gap-2
-                      min-h-touch px-2 sm:px-3 rounded-full
-                      text-xs sm:text-sm font-medium transition-all duration-200
+                      relative flex-1 min-w-0 flex items-center justify-center gap-1 sm:gap-2
+                      min-h-touch px-1.5 sm:px-3 rounded-xl
+                      text-xs sm:text-sm font-medium transition-colors duration-150
                       focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
                       ${
                         isActive
-                          ? "bg-primary-500/20 text-primary-200 ring-1 ring-primary-400/40"
-                          : "text-stone-200 hover:text-stone-50 hover:bg-white/10"
+                          ? "bg-surface-3 text-amber-200 border border-amber-400/50"
+                          : "text-stone-200 hover:text-white hover:bg-surface-2 border border-transparent"
                       }
                     `}
                     aria-current={isActive ? "page" : undefined}
                   >
-                    <span className={isActive ? "text-primary-300" : ""}>{tab.icon}</span>
+                    <span className={isActive ? "text-amber-300" : ""}>{tab.icon}</span>
                     <span className="truncate">{tab.label}</span>
                   </button>
                 </li>
@@ -139,23 +140,25 @@ export function TabBar() {
           <button
             ref={toggleButtonRef}
             type="button"
+            aria-label="Advanced / Developer"
             aria-expanded={advancedOpen}
             aria-controls="advanced-nav-panel"
             onClick={() => setAdvancedOpen((prev) => !prev)}
             className={`
               shrink-0 flex items-center justify-center gap-1
-              min-h-touch px-3 rounded-full
-              text-xs sm:text-sm font-medium transition-all duration-200
+              min-h-touch px-2.5 sm:px-3 rounded-xl
+              text-xs sm:text-sm font-medium transition-colors duration-150
               border-l border-surface-border/70
               focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
               ${
                 advancedOpen || isAdvancedRouteActive
-                  ? "bg-primary-500/20 text-primary-200 ring-1 ring-primary-400/40"
-                  : "text-stone-200 hover:text-stone-50 hover:bg-white/10"
+                  ? "bg-surface-3 text-amber-200 ring-1 ring-amber-400/50"
+                  : "text-stone-200 hover:text-white hover:bg-surface-2"
               }
             `}
           >
-            <span>Advanced / Developer</span>
+            <span className="hidden md:inline">Advanced / Developer</span>
+            <span className="md:hidden">More</span>
             <span aria-hidden="true" className="text-[10px]">
               {advancedOpen ? "▲" : "▼"}
             </span>
@@ -167,7 +170,7 @@ export function TabBar() {
             id="advanced-nav-panel"
             role="region"
             aria-label="Advanced and Developer tools"
-            className="mb-2 rounded-2xl bg-surface-1 border border-surface-border shadow-[0_14px_48px_-10px_rgba(0,0,0,0.85)] p-3 max-h-[60vh] overflow-y-auto"
+            className="mb-2 rounded-2xl bg-surface-1 border border-surface-border shadow-[0_10px_30px_-10px_rgba(0,0,0,0.75)] p-3 max-h-[60vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between px-2 pb-2 mb-2 border-b border-surface-border">
               <span className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-300">

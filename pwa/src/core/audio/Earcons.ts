@@ -110,7 +110,9 @@ class EarconsImpl {
     if (!this.enabled || this.gainScale <= 0) return;
     const ctx = this.getContext();
     if (!ctx) return;
-    if (ctx.state === "suspended") ctx.resume();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
 
     const scaledVolume = Math.max(0.002, Math.min(0.5, volume * this.gainScale));
     let offset = ctx.currentTime;
@@ -141,7 +143,9 @@ class EarconsImpl {
     if (!this.enabled || this.gainScale <= 0) return;
     const ctx = this.getContext();
     if (!ctx) return;
-    if (ctx.state === "suspended") ctx.resume();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
 
     const scaledVolume = Math.max(0.002, Math.min(0.5, volume * this.gainScale));
     const now = ctx.currentTime;
@@ -172,7 +176,7 @@ class EarconsImpl {
   }
 
   dispose() {
-    this.ctx?.close();
+    void this.ctx?.close().catch(() => {});
     this.ctx = null;
   }
 }

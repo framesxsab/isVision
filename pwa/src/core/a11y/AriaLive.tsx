@@ -1,10 +1,12 @@
 import {
   createContext,
-  useContext,
+  memo,
   useCallback,
+  useContext,
   useEffect,
+  useMemo,
   useRef,
-  useState,
+  useSyncExternalStore,
 } from "react";
 import type { ReactNode } from "react";
 import { normalizeForSpeech } from "./speechTextNormalizer";
@@ -48,6 +50,86 @@ export function createAnnouncementDeduplicator(
   };
 }
 
+export interface AriaLiveSnapshot {
+  polite: string;
+  assertive: string;
+}
+
+export interface AriaLiveChannel {
+  announce: (message: string, politeness?: Politeness) => boolean;
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => AriaLiveSnapshot;
+  dispose: () => void;
+}
+
+export function createAriaLiveChannel(
+  windowMs = DEFAULT_DEDUPE_WINDOW_MS
+): AriaLiveChannel {
+  let snapshot: AriaLiveSnapshot = { polite: "", assertive: "" };
+  let disposed = false;
+  let politeTimeout: ReturnType<typeof setTimeout> | undefined;
+  let assertiveTimeout: ReturnType<typeof setTimeout> | undefined;
+  const listeners = new Set<() => void>();
+  const deduplicator = createAnnouncementDeduplicator(windowMs);
+
+  const emit = (next: AriaLiveSnapshot) => {
+    snapshot = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  return {
+    announce(message: string, politeness: Politeness = "polite"): boolean {
+      if (disposed) return false;
+      const spokenMessage = normalizeForSpeech(message);
+      if (!deduplicator.shouldAnnounce(spokenMessage, politeness)) {
+        return false;
+      }
+
+      // Clear first to ensure screen readers pick up repeated messages;
+      // keep polite and assertive timers independent so they never cancel each other.
+      if (politeness === "assertive") {
+        if (snapshot.assertive !== "") {
+          emit({ ...snapshot, assertive: "" });
+        }
+        clearTimeout(assertiveTimeout);
+        assertiveTimeout = setTimeout(() => {
+          if (!disposed) {
+            emit({ ...snapshot, assertive: spokenMessage });
+          }
+        }, 50);
+      } else {
+        if (snapshot.polite !== "") {
+          emit({ ...snapshot, polite: "" });
+        }
+        clearTimeout(politeTimeout);
+        politeTimeout = setTimeout(() => {
+          if (!disposed) {
+            emit({ ...snapshot, polite: spokenMessage });
+          }
+        }, 50);
+      }
+      return true;
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot(): AriaLiveSnapshot {
+      return snapshot;
+    },
+    dispose(): void {
+      disposed = true;
+      clearTimeout(politeTimeout);
+      clearTimeout(assertiveTimeout);
+      listeners.clear();
+    },
+  };
+}
+
 interface AriaLiveContextType {
   announce: (message: string, politeness?: Politeness) => void;
 }
@@ -60,53 +142,26 @@ export function useAnnounce() {
   return ctx.announce;
 }
 
-export function AriaLiveProvider({ children }: { children: ReactNode }) {
-  const [politeMessage, setPoliteMessage] = useState("");
-  const [assertiveMessage, setAssertiveMessage] = useState("");
-  const politeTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const assertiveTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const deduplicatorRef = useRef(createAnnouncementDeduplicator());
-
-  useEffect(() => {
-    return () => {
-      clearTimeout(politeTimeoutRef.current);
-      clearTimeout(assertiveTimeoutRef.current);
-    };
-  }, []);
-
-  const announce = useCallback((message: string, politeness: Politeness = "polite") => {
-    const spokenMessage = normalizeForSpeech(message);
-    if (!deduplicatorRef.current.shouldAnnounce(spokenMessage, politeness)) {
-      return;
-    }
-
-    // Clear first to ensure screen readers pick up repeated messages;
-    // keep polite and assertive timers independent so they never cancel each other.
-    if (politeness === "assertive") {
-      setAssertiveMessage("");
-      clearTimeout(assertiveTimeoutRef.current);
-      assertiveTimeoutRef.current = setTimeout(() => {
-        setAssertiveMessage(spokenMessage);
-      }, 50);
-    } else {
-      setPoliteMessage("");
-      clearTimeout(politeTimeoutRef.current);
-      politeTimeoutRef.current = setTimeout(() => {
-        setPoliteMessage(spokenMessage);
-      }, 50);
-    }
-  }, []);
+const LiveRegionOutlets = memo(function LiveRegionOutlets({
+  channel,
+}: {
+  channel: AriaLiveChannel;
+}) {
+  const { polite, assertive } = useSyncExternalStore(
+    channel.subscribe,
+    channel.getSnapshot,
+    channel.getSnapshot
+  );
 
   return (
-    <AriaLiveContext.Provider value={{ announce }}>
-      {children}
+    <>
       <div
         aria-live="polite"
         aria-atomic="true"
         role="status"
         className="sr-only"
       >
-        {politeMessage}
+        {polite}
       </div>
       <div
         aria-live="assertive"
@@ -114,8 +169,38 @@ export function AriaLiveProvider({ children }: { children: ReactNode }) {
         role="alert"
         className="sr-only"
       >
-        {assertiveMessage}
+        {assertive}
       </div>
+    </>
+  );
+});
+
+export function AriaLiveProvider({ children }: { children: ReactNode }) {
+  const channelRef = useRef<AriaLiveChannel | null>(null);
+  if (!channelRef.current) {
+    channelRef.current = createAriaLiveChannel();
+  }
+
+  useEffect(() => {
+    return () => {
+      channelRef.current?.dispose();
+      channelRef.current = null;
+    };
+  }, []);
+
+  const announce = useCallback(
+    (message: string, politeness: Politeness = "polite") => {
+      channelRef.current?.announce(message, politeness);
+    },
+    []
+  );
+
+  const contextValue = useMemo(() => ({ announce }), [announce]);
+
+  return (
+    <AriaLiveContext.Provider value={contextValue}>
+      {children}
+      <LiveRegionOutlets channel={channelRef.current} />
     </AriaLiveContext.Provider>
   );
 }

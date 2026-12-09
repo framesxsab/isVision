@@ -8,7 +8,7 @@
  * braille hints), warnings, and spatial regions.
  */
 
-import React from "react";
+import React, { useCallback } from "react";
 import type {
   AccessibleBlock,
   AccessibleTableCell,
@@ -24,6 +24,7 @@ import {
 
 interface BlockRendererProps {
   block: AccessibleBlock;
+  blockIndex: number;
   isActive: boolean;
   activeLineIndex?: number;
   activeRowIndex?: number;
@@ -34,11 +35,12 @@ interface BlockRendererProps {
   isMathZoomed?: boolean;
   verbosity?: ReaderVerbosity;
   codeSpeechMode?: CodeSpeechMode;
-  onSelectBlock?: () => void;
+  onSelectBlock?: (index: number) => void;
 }
 
-export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
+export const AccessibleBlockRenderer = React.memo(function AccessibleBlockRenderer({
   block,
+  blockIndex,
   isActive,
   activeLineIndex,
   activeRowIndex,
@@ -50,9 +52,13 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
   verbosity = "standard",
   codeSpeechMode = "natural",
   onSelectBlock,
-}) => {
+}: BlockRendererProps) {
+  const handleSelect = useCallback(() => {
+    onSelectBlock?.(blockIndex);
+  }, [onSelectBlock, blockIndex]);
+
   const activeClass = isActive
-    ? "ring-2 ring-primary-400 bg-surface-2/40 rounded-xl transition-all"
+    ? "ring-2 ring-primary-400 bg-surface-2/40 rounded-xl transition-colors"
     : "";
 
   switch (block.type) {
@@ -60,32 +66,24 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
       const level = Math.min(6, Math.max(1, block.structure?.level ?? 1));
       const HeadingTag = `h${level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
       const sizeClasses: Record<number, string> = {
-        1: "text-2xl font-black mt-6 mb-3 text-white",
-        2: "text-xl font-bold mt-5 mb-2.5 text-white",
-        3: "text-lg font-bold mt-4 mb-2 text-stone-100",
-        4: "text-base font-semibold mt-3 mb-1.5 text-stone-200",
-        5: "text-sm font-semibold mt-2 mb-1 text-stone-300",
-        6: "text-xs font-semibold mt-2 mb-1 text-stone-400",
+        1: "text-[1.6em] font-bold mt-6 mb-3 text-stone-50 tracking-tight leading-snug",
+        2: "text-[1.35em] font-bold mt-5 mb-2.5 text-stone-50 tracking-tight leading-snug",
+        3: "text-[1.15em] font-semibold mt-4 mb-2 text-stone-100 leading-snug",
+        4: "text-[1.05em] font-semibold mt-3 mb-1.5 text-stone-100 leading-snug",
+        5: "text-[1em] font-semibold mt-2 mb-1 text-stone-200 leading-snug",
+        6: "text-[0.95em] font-semibold mt-2 mb-1 text-stone-300 leading-snug",
       };
 
       return (
         <div
           id={block.id}
           className={`group py-1 px-2 my-1 cursor-pointer ${activeClass}`}
-          onClick={onSelectBlock}
+          onClick={handleSelect}
           data-testid={`heading-block-${level}`}
         >
-          <div className="flex items-center gap-2">
-            <span
-              className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-primary-950/80 text-primary-300 border border-primary-800/60 select-none"
-              aria-hidden="true"
-            >
-              H{level}
-            </span>
-            <HeadingTag className={`${sizeClasses[level]} m-0 flex-1`}>
-              {block.text}
-            </HeadingTag>
-          </div>
+          <HeadingTag className={`${sizeClasses[level]} m-0`}>
+            {block.text}
+          </HeadingTag>
         </div>
       );
     }
@@ -104,20 +102,20 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
       return (
         <div
           id={block.id}
-          className={`my-4 rounded-xl border border-surface-border bg-gray-950 p-3 overflow-hidden cursor-pointer ${activeClass}`}
-          onClick={onSelectBlock}
+          className={`my-4 rounded-xl border border-surface-border bg-surface-0 p-3.5 overflow-hidden cursor-pointer ${activeClass}`}
+          onClick={handleSelect}
           data-testid="code-block"
         >
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-gray-800 text-xs text-stone-400">
-            <span className="font-mono font-semibold text-primary-400 uppercase tracking-wider">
+          <div className="flex items-center justify-between pb-2 mb-2 border-b border-surface-border text-xs text-stone-300">
+            <span className="font-mono font-semibold text-amber-300 uppercase tracking-wider">
               {lang}
             </span>
-            <span className="text-[11px]">
-              {codeLines.length} lines • Grade 1 Computer Braille
+            <span className="text-[11px] text-stone-400">
+              {codeLines.length} lines · Grade 1 Computer Braille
             </span>
           </div>
 
-          <div className="font-mono text-xs sm:text-sm overflow-x-auto leading-relaxed">
+          <div className="font-mono text-[0.85em] overflow-x-auto leading-relaxed">
             {codeLines.map((lineObj, idx) => {
               const isLineActive = isActive && activeLineIndex === idx;
               return (
@@ -125,13 +123,13 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
                   key={idx}
                   className={`flex items-start gap-3 px-2 py-0.5 rounded transition-colors ${
                     isLineActive
-                      ? "bg-primary-950/80 border-l-2 border-primary-400 text-white font-medium"
-                      : "hover:bg-surface-2/30 text-stone-300"
+                      ? "bg-surface-3 border-l-2 border-amber-400 text-white font-medium"
+                      : "hover:bg-surface-2/40 text-stone-200"
                   }`}
                   aria-label={formatSpokenCodeLine(lineObj, codeSpeechMode, verbosity)}
                 >
                   <span
-                    className="w-7 text-right select-none text-stone-600 text-[11px] pt-0.5"
+                    className="w-7 text-right select-none text-stone-500 text-[0.85em] pt-0.5"
                     aria-hidden="true"
                   >
                     {lineObj.line}
@@ -157,13 +155,13 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
       return (
         <div
           id={block.id}
-          className={`my-4 rounded-xl border border-emerald-900/60 bg-black p-4 font-mono text-xs sm:text-sm text-emerald-400 shadow-inner overflow-hidden ${activeClass}`}
-          onClick={onSelectBlock}
+          className={`my-4 rounded-xl border border-surface-border bg-surface-0 p-4 font-mono text-[0.85em] text-emerald-300 overflow-hidden cursor-pointer ${activeClass}`}
+          onClick={handleSelect}
           data-testid="terminal-block"
         >
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-emerald-900/40 text-xs text-emerald-600">
+          <div className="flex items-center justify-between pb-2 mb-2 border-b border-surface-border text-xs text-stone-300">
             <span>Terminal Output</span>
-            <span className="text-[11px]">Raw Text • Exact Punctuation</span>
+            <span className="text-[11px] text-stone-400">Raw Text · Exact Punctuation</span>
           </div>
           <pre className="overflow-x-auto leading-relaxed">
             <samp>
@@ -190,12 +188,12 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
         <div
           id={block.id}
           className={`my-4 rounded-xl border border-surface-border bg-surface-1 p-3 overflow-x-auto cursor-pointer ${activeClass}`}
-          onClick={onSelectBlock}
+          onClick={handleSelect}
           data-testid="table-block"
         >
-          <table className="w-full text-left text-sm border-collapse">
+          <table className="w-full text-left text-[0.9em] border-collapse">
             {caption && (
-              <caption className="text-left font-semibold text-primary-300 pb-2 text-base">
+              <caption className="text-left font-semibold text-amber-300 pb-2 text-[1em]">
                 {caption}
               </caption>
             )}
@@ -219,7 +217,7 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
                 <tr
                   key={rIdx}
                   className={`border-b border-surface-border/60 transition-colors ${
-                    isActive && activeRowIndex === rIdx ? "bg-primary-950/30" : "hover:bg-surface-2/30"
+                    isActive && activeRowIndex === rIdx ? "bg-surface-2" : "hover:bg-surface-2/40"
                   }`}
                 >
                   {row.map((cellText, cIdx) => {
@@ -236,10 +234,10 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
                     return (
                       <td
                         key={cIdx}
-                        className={`px-3 py-2 transition-all ${
+                        className={`px-3 py-2 transition-colors ${
                           isCellActive
-                            ? "bg-primary-500/30 text-white font-semibold ring-2 ring-primary-400 rounded"
-                            : "text-stone-300"
+                            ? "bg-surface-3 text-amber-200 font-semibold ring-2 ring-primary-400 rounded"
+                            : "text-stone-200"
                         }`}
                         role="gridcell"
                         aria-label={formatSpokenTableCell(cellObj, totalRows, totalCols, verbosity)}
@@ -263,13 +261,15 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
       return (
         <div
           id={block.id}
-          className={`my-3 p-4 rounded-xl border border-surface-border bg-surface-2 text-center ${activeClass}`}
-          onClick={onSelectBlock}
+          className={`my-3 p-4 rounded-xl border border-surface-border bg-surface-2 text-center cursor-pointer ${activeClass}`}
+          onClick={handleSelect}
           data-testid="math-block"
         >
-          <div className="flex items-center justify-between text-xs text-stone-400 mb-2">
-            <span className="font-mono text-primary-400 font-bold">MATH EXPRESSION</span>
-            <span className="text-[11px] bg-surface-3 px-2 py-0.5 rounded text-stone-300">
+          <div className="flex items-center justify-between text-xs text-stone-300 mb-2">
+            <span className="font-mono text-amber-300 font-semibold uppercase tracking-wider">
+              Math expression
+            </span>
+            <span className="text-[11px] bg-surface-3 px-2 py-0.5 rounded text-stone-300 border border-surface-border">
               Grade 1 Braille (Experimental)
             </span>
           </div>
@@ -277,25 +277,25 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
           <div
             role="math"
             aria-label={spokenMath}
-            className="text-lg font-mono font-bold text-white py-2 tracking-wide"
+            className="text-[1.1em] font-mono font-bold text-stone-50 py-2 tracking-wide"
           >
             {block.text}
           </div>
 
-          <div className="text-xs text-stone-400 border-t border-surface-border/60 pt-2 mt-2 text-left italic">
+          <div className="text-xs text-stone-300 border-t border-surface-border/60 pt-2 mt-2 text-left italic">
             Spoken: {spokenMath}
           </div>
 
           {isActive && isMathZoomed && (
             <div
-              className="mt-3 rounded-lg border border-primary-500/60 bg-primary-950/40 p-2.5 text-left"
+              className="mt-3 rounded-lg border border-amber-400/50 bg-surface-1 p-2.5 text-left"
               data-testid="math-active-subexpression"
             >
-              <div className="text-xs font-semibold text-primary-300">
+              <div className="text-xs font-semibold text-amber-200">
                 {activeMathBreadcrumb}
               </div>
               {activeMathSubLatex && (
-                <div className="mt-1 font-mono text-sm text-white">
+                <div className="mt-1 font-mono text-sm text-stone-50">
                   {activeMathSubLatex}
                 </div>
               )}
@@ -315,15 +315,14 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
         <div
           id={block.id}
           role="alert"
-          className={`my-3 p-4 rounded-xl border-l-4 border-amber-500 bg-amber-950/40 text-amber-200 ${activeClass}`}
-          onClick={onSelectBlock}
+          className={`my-3 p-4 rounded-xl border-l-4 border-amber-400 bg-amber-950/35 text-amber-100 cursor-pointer ${activeClass}`}
+          onClick={handleSelect}
           data-testid="warning-block"
         >
-          <div className="flex items-center gap-2 font-bold mb-1 text-amber-300">
-            <span aria-hidden="true">⚠️</span>
-            <span>Important Scene Notice</span>
+          <div className="font-semibold mb-1 text-amber-200 text-xs uppercase tracking-wider">
+            Important Scene Notice
           </div>
-          <p className="text-sm m-0 leading-relaxed">{block.text}</p>
+          <p className="text-[0.95em] m-0 leading-relaxed">{block.text}</p>
         </div>
       );
     }
@@ -337,12 +336,12 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
         <div
           id={block.id}
           className={`my-3 py-1 px-2 cursor-pointer ${activeClass}`}
-          onClick={onSelectBlock}
+          onClick={handleSelect}
         >
           <ListTag
             className={`space-y-1.5 pl-6 ${
               isOrdered ? "list-decimal" : "list-disc"
-            } text-stone-200 text-base leading-relaxed`}
+            } text-stone-200 text-[1em] leading-relaxed`}
           >
             {items.map((item, idx) => (
               <li key={idx} className="pl-1">
@@ -359,9 +358,9 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
         <div
           id={block.id}
           className={`my-3 py-1 px-2 cursor-pointer ${activeClass}`}
-          onClick={onSelectBlock}
+          onClick={handleSelect}
         >
-          <blockquote className="border-l-4 border-primary-500/80 bg-surface-2/30 rounded-r-xl p-3 text-stone-300 italic text-base">
+          <blockquote className="border-l-4 border-amber-400/70 bg-surface-2/40 rounded-r-xl p-3 text-stone-200 italic text-[1em] leading-relaxed">
             "{block.text}"
           </blockquote>
         </div>
@@ -372,13 +371,13 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
       return (
         <div
           id={block.id}
-          className={`my-2 p-3 rounded-xl border border-surface-border bg-surface-2 text-stone-200 flex items-center gap-2 ${activeClass}`}
-          onClick={onSelectBlock}
+          className={`my-2 p-3 rounded-xl border border-surface-border bg-surface-2 text-stone-200 flex items-center gap-2 cursor-pointer ${activeClass}`}
+          onClick={handleSelect}
         >
-          <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-primary-900 text-primary-200 border border-primary-700">
+          <span className="px-2 py-0.5 rounded text-xs font-semibold uppercase bg-surface-3 text-stone-200 border border-surface-border">
             Layout Region
           </span>
-          <span className="text-sm font-medium">{block.text}</span>
+          <span className="text-[0.95em] font-medium">{block.text}</span>
         </div>
       );
     }
@@ -387,13 +386,13 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
       return (
         <div
           id={block.id}
-          className={`my-3 p-3.5 rounded-xl border border-surface-border bg-surface-2 text-stone-200 ${activeClass}`}
-          onClick={onSelectBlock}
+          className={`my-3 p-3.5 rounded-xl border border-surface-border bg-surface-2 text-stone-200 cursor-pointer ${activeClass}`}
+          onClick={handleSelect}
         >
-          <span className="inline-block text-xs font-bold uppercase tracking-wider text-primary-400 mb-1">
+          <span className="inline-block text-xs font-semibold uppercase tracking-wider text-amber-300 mb-1">
             Visual Overview
           </span>
-          <p className="text-base text-stone-100 m-0 leading-relaxed">{block.text}</p>
+          <p className="text-[1em] text-stone-100 m-0 leading-relaxed">{block.text}</p>
         </div>
       );
     }
@@ -404,12 +403,12 @@ export const AccessibleBlockRenderer: React.FC<BlockRendererProps> = ({
         <div
           id={block.id}
           className={`my-2.5 py-1 px-2 cursor-pointer ${activeClass}`}
-          onClick={onSelectBlock}
+          onClick={handleSelect}
           data-testid="paragraph-block"
         >
-          <p className="text-base text-stone-100 m-0 leading-relaxed">{block.text}</p>
+          <p className="text-[1em] text-stone-100 m-0 leading-relaxed">{block.text}</p>
         </div>
       );
     }
   }
-};
+});

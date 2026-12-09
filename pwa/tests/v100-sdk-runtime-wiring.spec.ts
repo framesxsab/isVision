@@ -131,6 +131,8 @@ test.describe("v1.0.0 Phase D.4b — Live SDK Runtime Wiring, Local VLM & Follow
     const mainNav = page.getByRole("navigation", { name: "Main navigation" });
     await expect(mainNav.locator('[data-primary-nav-item="true"]')).toHaveCount(4);
 
+    await page.getByTestId("settings-disclosure-sdk").click();
+
     // Switch SpatialCueProfile and verify persistence across full reload
     const cueSelect = page.getByTestId("spatial-cue-profile-select");
     await cueSelect.selectOption("builtin.spatial-clinical-calm");
@@ -138,6 +140,7 @@ test.describe("v1.0.0 Phase D.4b — Live SDK Runtime Wiring, Local VLM & Follow
 
     await page.reload();
     await page.waitForLoadState("networkidle");
+    await page.getByTestId("settings-disclosure-sdk").click();
     await expect(page.getByTestId("spatial-cue-profile-select")).toHaveValue(
       "builtin.spatial-clinical-calm"
     );

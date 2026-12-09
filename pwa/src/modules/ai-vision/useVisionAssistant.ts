@@ -35,7 +35,6 @@ import { KIOSK_WIPE_EVENT } from "@/core/privacy/kioskSession";
 import {
   analyzeFrame,
   MAX_ANALYSIS_WIDTH,
-  type FrameAnalysisResult,
 } from "./frameAnalyzer";
 import {
   type VisionMode,
@@ -55,6 +54,11 @@ import { useAnnounce } from "@/core/a11y/AriaLive";
 import { useSettingsStore } from "@/core/store/settingsStore";
 
 export type VisionState = "idle" | "capturing" | "analyzing" | "speaking";
+
+export interface FramingStatusSummary {
+  guidanceMessage: string;
+  readyToCapture: boolean;
+}
 
 export interface HistoryEntry {
   id: string;
@@ -88,7 +92,7 @@ export function useVisionAssistant() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
-  const [framingStatus, setFramingStatus] = useState<FrameAnalysisResult | null>(null);
+  const [framingStatus, setFramingStatus] = useState<FramingStatusSummary | null>(null);
   const [autoCaptureEnabled, setAutoCaptureEnabled] = useState(false);
   const [resultProviderLabel, setResultProviderLabel] = useState<VisionSourceLabel | null>(null);
   const [providerFallbackNotice, setProviderFallbackNotice] = useState<string | null>(null);
@@ -749,7 +753,19 @@ export function useVisionAssistant() {
       const imageData = ctx.getImageData(0, 0, targetW, targetH);
       const analysis = analyzeFrame(imageData, prevGrayRef.current);
       prevGrayRef.current = analysis.gray;
-      setFramingStatus(analysis);
+      setFramingStatus((prev) => {
+        if (
+          prev &&
+          prev.guidanceMessage === analysis.guidanceMessage &&
+          prev.readyToCapture === analysis.readyToCapture
+        ) {
+          return prev;
+        }
+        return {
+          guidanceMessage: analysis.guidanceMessage,
+          readyToCapture: analysis.readyToCapture,
+        };
+      });
 
       const now = Date.now();
       const shouldAnnounce =

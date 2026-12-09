@@ -76,6 +76,7 @@ export default function VisionAssistantPage() {
   const localVlmEnabled = useSettingsStore((s) => s.localVlmEnabled);
   const localVlmEndpoint = useSettingsStore((s) => s.localVlmEndpoint);
   const localVlmModel = useSettingsStore((s) => s.localVlmModel);
+  const fontSize = useSettingsStore((s) => s.fontSize);
 
   const {
     state,
@@ -471,258 +472,248 @@ export default function VisionAssistantPage() {
   return (
     <PageShell
       title="AI Vision"
-      accent="yellow"
+      accent="amber"
       onBack={() => {
         stopCamera();
         navigate("/");
       }}
       headerRight={
-        <span className="text-sm text-stone-400" role="status">
+        <span className="text-sm text-stone-300" role="status">
           {stateLabel[state]}
         </span>
       }
-      className="flex flex-col"
     >
-      {/* Camera feed */}
-      <div className="flex-1 relative bg-black" aria-busy={state === "analyzing"}>
-        <video
-          ref={videoRef}
-          className="w-full h-full object-cover"
-          aria-hidden="true"
-          playsInline
-          muted
-        />
+      <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 py-4 space-y-4">
+        {/* Bounded Camera Viewfinder */}
+        <div className="space-y-2">
+          <div
+            className="relative w-full aspect-[16/10] max-h-[38vh] min-h-[180px] rounded-2xl overflow-hidden bg-black border border-surface-border"
+            aria-busy={state === "analyzing"}
+          >
+            <video
+              ref={videoRef}
+              className="w-full h-full object-cover"
+              aria-hidden="true"
+              playsInline
+              muted
+            />
 
-        {/* Error overlay */}
-        {error && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/85 p-6">
-            <div className="max-w-sm w-full text-center">
-              <p className="text-rose-300 text-base sm:text-lg leading-relaxed mb-5">{error}</p>
-              {isPermissionDenied(error) ? (
-                <div className="space-y-3">
-                  <Button onClick={retryCamera} size="lg" className="w-full">
-                    Try again
-                  </Button>
-                  <Button onClick={openSetup} variant="secondary" className="w-full">
-                    Run setup again
-                  </Button>
-                  <p className="text-xs text-stone-400 leading-relaxed mt-3">
-                    If the prompt doesn't reappear, allow camera access for this site in your
-                    browser settings, then tap Try again.
-                  </p>
+            {/* Error overlay */}
+            {error && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/85 p-6">
+                <div className="max-w-sm w-full text-center">
+                  <p className="text-rose-300 text-base sm:text-lg leading-relaxed mb-5">{error}</p>
+                  {isPermissionDenied(error) ? (
+                    <div className="space-y-3">
+                      <Button onClick={retryCamera} size="lg" className="w-full">
+                        Try again
+                      </Button>
+                      <Button onClick={openSetup} variant="secondary" className="w-full">
+                        Run setup again
+                      </Button>
+                      <p className="text-xs text-stone-300 leading-relaxed mt-3">
+                        If the prompt doesn't reappear, allow camera access for this site in your
+                        browser settings, then tap Try again.
+                      </p>
+                    </div>
+                  ) : (
+                    <Button onClick={retryCamera} size="lg" className="w-full">
+                      Try again
+                    </Button>
+                  )}
                 </div>
-              ) : (
-                <Button onClick={retryCamera} size="lg" className="w-full">
-                  Try again
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Mode Selection UI (Native Accessible Fieldset) */}
-      <section
-        className="bg-surface-1 border-t border-surface-border px-4 py-2.5"
-        aria-label="Vision mode selection"
-      >
-        <fieldset className="max-w-lg mx-auto">
-          <legend className="text-xs font-semibold text-stone-400 mb-1.5 uppercase tracking-wider">
-            Vision mode
-          </legend>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-            {VISION_MODE_LIST.map((def) => {
-              const isSelected = mode === def.id;
-              return (
-                <label
-                  key={def.id}
-                  className={`min-h-touch flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border cursor-pointer select-none transition-colors ${
-                    isSelected
-                      ? "bg-primary-500/20 border-primary-400 text-primary-200 font-semibold ring-1 ring-primary-400"
-                      : "bg-surface-2 border-surface-border text-stone-300 hover:bg-surface-3"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="vision-mode"
-                    value={def.id}
-                    checked={isSelected}
-                    onChange={() => setMode(def.id)}
-                    className="accent-primary-400 w-4 h-4 flex-shrink-0"
-                    aria-describedby={`desc-${def.id}`}
-                  />
-                  <span className="text-xs sm:text-sm truncate">{def.shortLabel}</span>
-                  <span id={`desc-${def.id}`} className="sr-only">
-                    {def.description}
-                  </span>
-                </label>
-              );
-            })}
+              </div>
+            )}
           </div>
 
-          {mode === "find_object" && (
-            <div className="mt-2.5 pt-2 border-t border-surface-border flex items-center gap-2">
-              <label
-                htmlFor="find-object-target"
-                className="text-xs text-stone-300 whitespace-nowrap font-medium"
+          {cameraActive && framingStatus && (
+            <div
+              aria-live="off"
+              data-testid="vision-framing-status"
+              className="px-3.5 py-2 rounded-xl bg-surface-1 border border-surface-border text-xs text-stone-200 flex items-center justify-between gap-2"
+            >
+              <span>{framingStatus.guidanceMessage}</span>
+              <span
+                aria-hidden="true"
+                className={`font-mono text-[11px] font-semibold ${
+                  framingStatus.readyToCapture ? "text-emerald-300" : "text-amber-300"
+                }`}
               >
-                Item to find:
-              </label>
-              <input
-                id="find-object-target"
-                type="text"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="e.g. water bottle, door, keyboard"
-                className="w-full bg-surface-2 border border-surface-border rounded-md px-2.5 py-1.5 text-xs sm:text-sm text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-primary-400"
-              />
+                {framingStatus.readyToCapture ? "Ready" : "Adjusting"}
+              </span>
             </div>
           )}
-        </fieldset>
-
-        {/* Camera Framing & Private Offline OCR Controls */}
-        <div
-          className="max-w-lg mx-auto mt-2.5 pt-2.5 border-t border-surface-border grid grid-cols-1 sm:grid-cols-2 gap-2"
-          aria-label="Camera guidance and privacy controls"
-        >
-          <label className="flex items-center justify-between gap-3 min-h-touch px-3 py-1.5 rounded-lg bg-surface-2 border border-surface-border cursor-pointer focus-within:ring-2 focus-within:ring-primary-400">
-            <div className="min-w-0">
-              <span className="text-xs font-medium text-stone-100 block">
-                Auto-Capture when steady
-              </span>
-              <span className="text-[11px] text-stone-300 block">
-                Captures after 3 steady frames
-              </span>
-            </div>
-            <span className="relative inline-flex shrink-0">
-              <input
-                type="checkbox"
-                role="switch"
-                aria-checked={autoCaptureEnabled}
-                checked={autoCaptureEnabled}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setAutoCaptureEnabled(next);
-                  announce(
-                    next
-                      ? "Auto-capture when steady enabled."
-                      : "Auto-capture when steady disabled.",
-                    "polite"
-                  );
-                }}
-                data-testid="vision-auto-capture-switch"
-                className="peer sr-only"
-              />
-              <span
-                aria-hidden="true"
-                className="pointer-events-none block w-11 h-6 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
-              />
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-stone-300 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-all duration-200"
-              />
-            </span>
-          </label>
-
-          <label className="flex items-center justify-between gap-3 min-h-touch px-3 py-1.5 rounded-lg bg-surface-2 border border-surface-border cursor-pointer focus-within:ring-2 focus-within:ring-primary-400">
-            <div className="min-w-0">
-              <span className="text-xs font-medium text-stone-100 block">
-                Private / Offline OCR Only
-              </span>
-              <span className="text-[11px] text-stone-300 block">
-                On-device text reading, zero cloud calls
-              </span>
-            </div>
-            <span className="relative inline-flex shrink-0">
-              <input
-                type="checkbox"
-                role="switch"
-                aria-checked={offlineOcrOnly}
-                checked={offlineOcrOnly}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setOfflineOcrOnly(next);
-                  announce(
-                    next
-                      ? "Private offline OCR enabled. Images stay on this device."
-                      : "Private offline OCR disabled. Cloud AI active when online.",
-                    "polite"
-                  );
-                }}
-                data-testid="vision-offline-ocr-switch"
-                className="peer sr-only"
-              />
-              <span
-                aria-hidden="true"
-                className="pointer-events-none block w-11 h-6 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
-              />
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-stone-300 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-all duration-200"
-              />
-            </span>
-          </label>
         </div>
 
-        {cameraActive && framingStatus && (
-          <div
-            aria-live="off"
-            data-testid="vision-framing-status"
-            className="max-w-lg mx-auto mt-2 px-3 py-1.5 rounded-lg bg-surface-2 border border-surface-border text-xs text-stone-200 flex items-center justify-between gap-2"
-          >
-            <span>{framingStatus.guidanceMessage}</span>
-            <span aria-hidden="true" className="font-mono text-[11px] text-stone-300">
-              {framingStatus.readyToCapture ? "Ready" : "Adjusting"}
-            </span>
-          </div>
-        )}
-      </section>
+        {/* Anchored Primary Capture / Upload / Repeat Bar */}
+        <div className="rounded-2xl bg-surface-1 border border-surface-border px-4 py-3">
+          <div className="flex items-center justify-center gap-4">
+            <Button
+              variant="secondary"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Upload an image"
+            >
+              <IconUpload className="w-5 h-5 inline mr-1.5" /> Upload
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleFileUpload}
+              className="hidden"
+              aria-hidden="true"
+            />
 
-      {/* Description panel */}
-      {state === "analyzing" && (
-        <div
-          className="bg-surface-1 border-t border-surface-border px-4 py-4"
-          aria-busy="true"
-          data-testid="vision-analyzing-skeleton"
-        >
-          <div className="max-w-lg mx-auto">
+            <button
+              type="button"
+              onClick={() => captureAndDescribe()}
+              disabled={state === "analyzing"}
+              className={`
+                w-20 h-20 rounded-full border-4
+                flex items-center justify-center
+                transition-colors
+                focus-visible:ring-4 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
+                ${
+                  state === "analyzing"
+                    ? "bg-surface-3 border-surface-border text-stone-200 cursor-wait"
+                    : "bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] active:bg-[var(--accent-primary-active)] border-amber-200 text-[var(--accent-primary-ink)]"
+                }
+              `}
+              aria-label={
+                state === "analyzing"
+                  ? "Analyzing image, please wait"
+                  : `Capture and describe in ${VISION_MODES[mode]?.label ?? mode} mode`
+              }
+            >
+              {state === "analyzing" ? (
+                <LoadingSpinner size="sm" label="" />
+              ) : (
+                <IconCaptureCircle className="w-11 h-11 text-[var(--accent-primary-ink)]" />
+              )}
+            </button>
+
+            <Button
+              variant="secondary"
+              onClick={repeatDescription}
+              disabled={!description}
+              aria-label="Repeat last description"
+            >
+              <IconRefresh className="w-5 h-5 inline mr-1.5" /> Repeat
+            </Button>
+          </div>
+        </div>
+
+        {/* Result-First Description Panel (Natural Page Scroll) */}
+        {state === "analyzing" && (
+          <div
+            className="rounded-2xl bg-surface-1 border border-surface-border p-4 sm:p-5"
+            aria-busy="true"
+            data-testid="vision-analyzing-skeleton"
+          >
             <Skeleton
               label={`Analyzing in ${VISION_MODES[mode]?.label ?? mode} mode. Description will appear here.`}
               lines={3}
             />
           </div>
-        </div>
-      )}
+        )}
 
-      {!description && state !== "analyzing" && !error && history.length === 0 && (
-        <div
-          className="bg-surface-1 border-t border-surface-border px-4 py-4"
-          role="status"
-          aria-live="polite"
-        >
-          <p className="max-w-lg mx-auto text-sm text-stone-400 text-center leading-relaxed">
-            No descriptions yet. Point your camera at something and tap the large capture button,
-            or tap Upload to pick a photo.
-          </p>
-        </div>
-      )}
+        {!description && state !== "analyzing" && !error && history.length === 0 && (
+          <div
+            className="rounded-2xl bg-surface-1 border border-surface-border px-4 py-4"
+            role="status"
+            aria-live="polite"
+          >
+            <p className="text-sm text-stone-300 text-center leading-relaxed">
+              No descriptions yet. Point your camera at something and tap the capture button,
+              or tap Upload to pick a photo.
+            </p>
+          </div>
+        )}
 
-      {description && (
-        <div
-          className={`bg-surface-1 border-t border-surface-border px-4 py-4 overflow-y-auto ${
-            exploreLayoutOpen || clinicalSummaryOpen || saveVaultOpen || qaTurns.length > 0
-              ? "max-h-[44rem]"
-              : "max-h-96"
-          }`}
-        >
-          <div className="max-w-lg mx-auto">
-            <h2 className="sr-only">Recognized Description and Actions</h2>
+        {description && (
+          <section
+            aria-labelledby="vision-result-heading"
+            className="rounded-2xl bg-surface-1 border border-surface-border p-4 sm:p-5 space-y-4"
+          >
+            <h2 id="vision-result-heading" className="sr-only">
+              Recognized Description and Actions
+            </h2>
+
+            {/* Grounded Warning Alert (Section 11) */}
+            {triage?.hasGroundedWarning && triage.groundedWarningText && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border-l-4 border-amber-400 bg-amber-950/40 text-amber-100 text-sm leading-relaxed"
+              >
+                <p>
+                  <strong>Warning:</strong> {triage.groundedWarningText}
+                </p>
+              </div>
+            )}
+
+            {/* Advisory Scene Priority Note (Section 24 approved terms) */}
+            {!triage?.hasGroundedWarning && triage?.priority === 1 && (
+              <div
+                role="status"
+                className="p-2.5 rounded-xl border border-surface-border bg-surface-2 text-stone-200 text-xs"
+              >
+                <p>
+                  <strong>Important scene information:</strong> Prioritized observation.
+                </p>
+              </div>
+            )}
+
+            {(resultProviderLabel || providerFallbackNotice) && (
+              <div className="space-y-2">
+                {resultProviderLabel && (
+                  <div className="flex flex-wrap items-center gap-2" aria-hidden="true">
+                    <span
+                      data-testid="vision-provider-badge"
+                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface-2 text-stone-200 border border-surface-border"
+                    >
+                      Source: {resultProviderLabel}
+                    </span>
+                  </div>
+                )}
+
+                {providerFallbackNotice && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-testid="vision-provider-fallback-notice"
+                    className="px-3 py-2 rounded-xl border border-amber-400/40 bg-amber-950/35 text-xs text-amber-100"
+                  >
+                    {providerFallbackNotice}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 1. Spoken Description & Primary Read Aloud / Repeat action FIRST */}
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <p
+                style={{ fontSize: `${fontSize}px` }}
+                className="text-stone-50 leading-relaxed flex-1"
+              >
+                {description}
+              </p>
+              <Button
+                variant="secondary"
+                onClick={repeatDescription}
+                aria-label="Repeat description"
+                className="shrink-0 self-start"
+              >
+                <IconRefresh className="w-4 h-4 inline mr-1.5" /> Read Aloud
+              </Button>
+            </div>
+
+            {/* 2. Concise Vault Match / Tactile Hint / High-Stakes Summary */}
             {vaultMatch && (
               <div
                 data-testid="vision-vault-match-banner"
                 role="status"
                 aria-live="off"
-                className="p-3 mb-3 rounded-xl border border-emerald-400/50 bg-emerald-950/35 text-emerald-100 space-y-1.5"
+                className="p-3 rounded-xl border border-emerald-400/50 bg-emerald-950/35 text-emerald-100 space-y-1.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-emerald-50">
@@ -738,7 +729,10 @@ export default function VisionAssistantPage() {
                   </span>
                 </div>
                 {vaultMatch.item.spokenNote && (
-                  <p className="text-xs text-emerald-100 leading-relaxed">
+                  <p
+                    style={{ fontSize: `${fontSize}px` }}
+                    className="text-emerald-100 leading-relaxed"
+                  >
                     Your note: {vaultMatch.item.spokenNote}
                   </p>
                 )}
@@ -748,96 +742,150 @@ export default function VisionAssistantPage() {
                     stopCamera();
                     navigate("/vault");
                   }}
-                  className="text-xs font-medium text-emerald-200 underline hover:text-white"
+                  className="text-xs font-medium text-emerald-200 underline hover:text-white min-h-touch inline-flex items-center"
                 >
                   Manage in Personal Vault
                 </button>
               </div>
             )}
 
-            {/* Grounded Warning Alert (Section 11) */}
-            {triage?.hasGroundedWarning && triage.groundedWarningText && (
-              <div
-                role="alert"
-                className="p-3 mb-3 rounded-lg border-l-4 border-amber-500 bg-amber-950/40 text-amber-200 text-sm leading-relaxed"
-              >
-                <p>
-                  <strong>Warning:</strong> {triage.groundedWarningText}
-                </p>
-              </div>
-            )}
-
-            {/* Advisory Scene Priority Note (Section 24 approved terms) */}
-            {!triage?.hasGroundedWarning && triage?.priority === 1 && (
-              <div
-                role="status"
-                className="p-2 mb-3 rounded border border-surface-border bg-surface-2 text-stone-300 text-xs"
-              >
-                <p>
-                  <strong>Important scene information:</strong> Prioritized observation.
-                </p>
-              </div>
-            )}
-
-            {/* Tactile recommendation hint (Section 16) */}
             {tactileRecommendation && (
               <div
                 role="status"
-                className="bg-primary-950/40 border border-primary-400/40 rounded-lg p-2.5 mb-3 text-xs text-primary-200 flex items-center justify-between gap-2"
+                className="bg-surface-2 border border-amber-400/40 rounded-xl p-3 text-xs text-stone-200 flex items-center justify-between gap-2"
               >
                 <span>{tactileRecommendation}</span>
                 <button
+                  type="button"
                   onClick={sendToTactile}
-                  className="underline hover:text-white font-medium whitespace-nowrap ml-2"
+                  className="underline text-amber-200 hover:text-white font-medium whitespace-nowrap ml-2 min-h-touch inline-flex items-center"
                 >
                   Explore in Tactile Lab
                 </button>
               </div>
             )}
 
-            {resultProviderLabel && (
-              <div className="mb-2 flex flex-wrap items-center gap-2" aria-hidden="true">
-                <span
-                  data-testid="vision-provider-badge"
-                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface-2 text-stone-200 border border-surface-border"
+            <HighStakesSummaryPanel
+              extraction={highStakesExtraction}
+              title={VISION_MODES[mode]?.label ?? "Vision Capture"}
+              isOpen={clinicalSummaryOpen}
+              onToggle={() => setClinicalSummaryOpen((open) => !open)}
+            />
+
+            {/* 3. Follow-Up Visual Q&A */}
+            <section
+              aria-labelledby="vision-followup-qa-heading"
+              data-testid="vision-followup-qa"
+              className="pt-3 border-t border-surface-border space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3
+                  id="vision-followup-qa-heading"
+                  className="text-xs font-semibold uppercase tracking-wider text-stone-200"
                 >
-                  Source: {resultProviderLabel}
+                  Ask a Follow-Up Question
+                </h3>
+                <span aria-hidden="true" className="text-[11px] font-mono text-stone-300">
+                  {localVlmEnabled && !kioskMode
+                    ? "Local VLM + Offline Fallback"
+                    : "100% Offline OCR Q&A"}
                 </span>
               </div>
-            )}
 
-            {providerFallbackNotice && (
               <div
-                role="status"
-                aria-live="polite"
-                data-testid="vision-provider-fallback-notice"
-                className="mb-2.5 px-3 py-2 rounded-lg border border-amber-400/40 bg-amber-950/35 text-xs text-amber-100"
+                className="flex flex-wrap gap-1.5"
+                role="group"
+                aria-label="Quick follow-up questions"
               >
-                {providerFallbackNotice}
+                {QUICK_FOLLOWUP_QUESTIONS.map((q, idx) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={qaBusy}
+                    onClick={() => void handleAskFollowUp(q)}
+                    data-testid={`vision-qa-chip-${idx}`}
+                    className="min-h-touch px-3 py-1.5 rounded-xl text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                  >
+                    {q}
+                  </button>
+                ))}
               </div>
-            )}
 
-            <div className="flex items-start justify-between gap-2 mb-3">
-              <p className="text-stone-200 text-base leading-relaxed flex-1">{description}</p>
-              <Button
-                variant="ghost"
-                onClick={repeatDescription}
-                aria-label="Repeat description"
-                className="flex-shrink-0"
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAskFollowUp(qaQuestion);
+                }}
+                className="flex gap-2"
               >
-                <IconRefresh className="w-5 h-5" />
-              </Button>
-            </div>
+                <label htmlFor="vision-qa-input" className="sr-only">
+                  Ask a follow-up question about this capture
+                </label>
+                <input
+                  id="vision-qa-input"
+                  type="text"
+                  value={qaQuestion}
+                  onChange={(e) => setQaQuestion(e.target.value)}
+                  placeholder="Ask about expiry, dosage, total, or warnings..."
+                  data-testid="vision-qa-input"
+                  className="flex-1 min-h-touch rounded-xl bg-surface-2 border border-surface-border px-3 py-2 text-xs sm:text-sm text-stone-100 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-400"
+                />
+                <button
+                  type="submit"
+                  disabled={qaBusy || !qaQuestion.trim()}
+                  data-testid="vision-qa-submit"
+                  className="min-h-touch px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-surface-2 hover:bg-surface-3 disabled:opacity-50 text-amber-200 border border-amber-400/50 focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+                >
+                  {qaBusy ? "Checking..." : "Ask"}
+                </button>
+              </form>
 
-            {/* Handoff row — Copy / Explore Layout / Send to Reader / Send to Tactile / Clear */}
+              {qaTurns.length > 0 && (
+                <ul
+                  data-testid="vision-qa-history"
+                  className="space-y-2 pt-1"
+                  aria-label="Follow-up answers"
+                >
+                  {qaTurns.map((turn) => (
+                    <li
+                      key={turn.id}
+                      className="rounded-xl bg-surface-2 border border-surface-border p-3 text-xs space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-amber-200">
+                          Q: {turn.question}
+                        </span>
+                        <span aria-hidden="true" className="font-mono text-[11px] text-stone-300">
+                          {turn.sourceLabel}
+                        </span>
+                      </div>
+                      {turn.fallbackNotice && (
+                        <p className="text-[11px] text-amber-200">
+                          {turn.fallbackNotice}
+                        </p>
+                      )}
+                      <p
+                        style={{ fontSize: `${fontSize}px` }}
+                        className="text-stone-100 leading-relaxed"
+                      >
+                        {turn.answer}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* 4. Secondary Handoff & Vault Controls */}
             <div
-              className="flex flex-wrap gap-2"
+              className="pt-3 border-t border-surface-border flex flex-wrap gap-2"
               role="group"
               aria-label="Description actions"
             >
               <button
+                type="button"
                 onClick={copyDescription}
-                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+                className="min-h-touch px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
               >
                 Copy
               </button>
@@ -849,9 +897,9 @@ export default function VisionAssistantPage() {
                   aria-expanded={exploreLayoutOpen}
                   aria-controls="vision-explore-layout-panel"
                   data-testid="vision-explore-layout-btn"
-                  className={`min-h-touch px-3 py-2 rounded-lg text-sm font-medium border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors ${
+                  className={`min-h-touch px-3 py-2 rounded-xl text-xs sm:text-sm font-medium border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors ${
                     exploreLayoutOpen
-                      ? "bg-primary-800 border-primary-400 text-white"
+                      ? "bg-surface-3 border-amber-400/60 text-amber-200"
                       : "bg-surface-2 hover:bg-surface-3 text-stone-100 border-surface-border"
                   }`}
                 >
@@ -859,14 +907,16 @@ export default function VisionAssistantPage() {
                 </button>
               )}
               <button
+                type="button"
                 onClick={sendToReader}
-                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+                className="min-h-touch px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
               >
                 Send to Reader
               </button>
               <button
+                type="button"
                 onClick={sendToTactile}
-                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+                className="min-h-touch px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
               >
                 Send to Tactile
               </button>
@@ -877,7 +927,7 @@ export default function VisionAssistantPage() {
                 aria-expanded={saveVaultOpen}
                 aria-controls="vision-quick-save-vault-form"
                 data-testid="vision-save-to-vault-btn"
-                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-primary-800 hover:bg-primary-700 text-white border border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+                className="min-h-touch px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-surface-2 hover:bg-surface-3 text-amber-200 border border-amber-400/45 focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
               >
                 Save to My Item Vault
               </button>
@@ -888,13 +938,14 @@ export default function VisionAssistantPage() {
                   navigate("/vault");
                 }}
                 data-testid="vision-open-vault-link"
-                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+                className="min-h-touch px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
               >
                 Personal Vault
               </button>
               <button
+                type="button"
                 onClick={handleClearVisionAndQa}
-                className="min-h-touch px-3 py-2 rounded-lg text-sm font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/30 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ml-auto transition-colors"
+                className="min-h-touch px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-rose-950/40 hover:bg-rose-900/50 text-rose-200 border border-rose-400/35 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 ml-auto transition-colors"
                 aria-label="Clear vision history"
               >
                 Clear
@@ -906,7 +957,7 @@ export default function VisionAssistantPage() {
                 role="status"
                 aria-live="off"
                 data-testid="vision-vault-save-feedback"
-                className="mt-2.5 text-xs text-emerald-300 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/25"
+                className="text-xs text-emerald-300 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/25"
               >
                 {vaultSaveFeedback}
               </p>
@@ -924,7 +975,7 @@ export default function VisionAssistantPage() {
                   }
                 }}
                 data-testid="vision-quick-save-vault"
-                className="mt-3 p-3.5 rounded-xl bg-surface-2/80 border border-surface-border space-y-2.5"
+                className="p-3.5 rounded-xl bg-surface-2 border border-surface-border space-y-2.5"
               >
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-200">
                   Save Personal Item Tag (On-Device Only)
@@ -991,13 +1042,13 @@ export default function VisionAssistantPage() {
                   />
                 </div>
                 <div className="flex gap-2">
-                  <button
+                  <Button
                     type="submit"
                     data-testid="vision-vault-confirm-save"
-                    className="min-h-touch px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-primary-800 hover:bg-primary-700 border border-primary-400 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors"
+                    className="text-xs"
                   >
                     Confirm Save
-                  </button>
+                  </Button>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1021,7 +1072,7 @@ export default function VisionAssistantPage() {
                     requestAnimationFrame(() => exploreLayoutTriggerRef.current?.focus());
                   }
                 }}
-                className="mt-4 pt-3 border-t border-surface-border space-y-2"
+                className="pt-3 border-t border-surface-border space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-300">
@@ -1034,7 +1085,7 @@ export default function VisionAssistantPage() {
                       navigate("/touch-explorer?mode=document");
                     }}
                     data-testid="vision-open-touch-explorer-btn"
-                    className="text-xs font-medium text-primary-300 underline hover:text-primary-200 min-h-touch px-2"
+                    className="text-xs font-medium text-amber-200 underline hover:text-white min-h-touch px-2"
                   >
                     Open full screen in Touch Explorer
                   </button>
@@ -1042,211 +1093,188 @@ export default function VisionAssistantPage() {
                 <OcrDocumentSurface layout={ocrLayout} compact />
               </div>
             )}
+          </section>
+        )}
 
-            <HighStakesSummaryPanel
-              extraction={highStakesExtraction}
-              title={VISION_MODES[mode]?.label ?? "Vision Capture"}
-              isOpen={clinicalSummaryOpen}
-              onToggle={() => setClinicalSummaryOpen((open) => !open)}
-            />
-
-            {/* Follow-Up Visual Q&A (Local VLM when reachable, deterministic Offline OCR Q&A fallback) */}
-            <section
-              aria-labelledby="vision-followup-qa-heading"
-              data-testid="vision-followup-qa"
-              className="mt-4 pt-3 border-t border-surface-border space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3
-                  id="vision-followup-qa-heading"
-                  className="text-xs font-semibold uppercase tracking-wider text-stone-200"
-                >
-                  Ask a Follow-Up Question
-                </h3>
-                <span aria-hidden="true" className="text-[11px] font-mono text-stone-400">
-                  {localVlmEnabled && !kioskMode
-                    ? "Local VLM + Offline Fallback"
-                    : "100% Offline OCR Q&A"}
-                </span>
-              </div>
-
-              <div
-                className="flex flex-wrap gap-1.5"
-                role="group"
-                aria-label="Quick follow-up questions"
-              >
-                {QUICK_FOLLOWUP_QUESTIONS.map((q, idx) => (
-                  <button
-                    key={q}
-                    type="button"
-                    disabled={qaBusy}
-                    onClick={() => void handleAskFollowUp(q)}
-                    data-testid={`vision-qa-chip-${idx}`}
-                    className="min-h-touch px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-2 hover:bg-surface-3 text-stone-100 border border-surface-border focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
+        {/* Mode Selection & Privacy Switches (Always Mounted & Accessible) */}
+        <section
+          className="rounded-2xl bg-surface-1 border border-surface-border p-4 space-y-3"
+          aria-label="Vision mode selection"
+        >
+          <fieldset>
+            <legend className="text-xs font-semibold text-stone-300 mb-2 uppercase tracking-wider">
+              Vision mode
+            </legend>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {VISION_MODE_LIST.map((def) => {
+                const isSelected = mode === def.id;
+                return (
+                  <label
+                    key={def.id}
+                    className={`min-h-touch flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border cursor-pointer select-none transition-colors ${
+                      isSelected
+                        ? "bg-surface-3 border-amber-400/60 text-amber-200 font-semibold"
+                        : "bg-surface-2 border-surface-border text-stone-200 hover:bg-surface-3"
+                    }`}
                   >
-                    {q}
-                  </button>
-                ))}
-              </div>
+                    <input
+                      type="radio"
+                      name="vision-mode"
+                      value={def.id}
+                      checked={isSelected}
+                      onChange={() => setMode(def.id)}
+                      className="accent-primary-400 w-4 h-4 flex-shrink-0"
+                      aria-describedby={`desc-${def.id}`}
+                    />
+                    <span className="text-xs sm:text-sm truncate">{def.shortLabel}</span>
+                    <span id={`desc-${def.id}`} className="sr-only">
+                      {def.description}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleAskFollowUp(qaQuestion);
-                }}
-                className="flex gap-2"
-              >
-                <label htmlFor="vision-qa-input" className="sr-only">
-                  Ask a follow-up question about this capture
+            {mode === "find_object" && (
+              <div className="mt-2.5 pt-2.5 border-t border-surface-border flex items-center gap-2">
+                <label
+                  htmlFor="find-object-target"
+                  className="text-xs text-stone-200 whitespace-nowrap font-medium"
+                >
+                  Item to find:
                 </label>
                 <input
-                  id="vision-qa-input"
+                  id="find-object-target"
                   type="text"
-                  value={qaQuestion}
-                  onChange={(e) => setQaQuestion(e.target.value)}
-                  placeholder="Ask about expiry, dosage, total, or warnings..."
-                  data-testid="vision-qa-input"
-                  className="flex-1 min-h-touch rounded-lg bg-surface-2 border border-surface-border px-3 py-2 text-xs sm:text-sm text-stone-100 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-400"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  placeholder="e.g. water bottle, door, keyboard"
+                  className="w-full min-h-touch bg-surface-2 border border-surface-border rounded-xl px-3 py-1.5 text-xs sm:text-sm text-stone-100 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-400"
                 />
-                <button
-                  type="submit"
-                  disabled={qaBusy || !qaQuestion.trim()}
-                  data-testid="vision-qa-submit"
-                  className="min-h-touch px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-primary-800 hover:bg-primary-700 disabled:opacity-50 text-white border border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-400 transition-colors"
-                >
-                  {qaBusy ? "Checking..." : "Ask"}
-                </button>
-              </form>
+              </div>
+            )}
+          </fieldset>
 
-              {qaTurns.length > 0 && (
-                <ul
-                  data-testid="vision-qa-history"
-                  className="space-y-2 pt-1"
-                  aria-label="Follow-up answers"
-                >
-                  {qaTurns.map((turn) => (
-                    <li
-                      key={turn.id}
-                      className="rounded-xl bg-surface-2 border border-surface-border p-3 text-xs space-y-1"
+          {/* Camera Framing & Private Offline OCR Controls */}
+          <div
+            className="pt-2.5 border-t border-surface-border grid grid-cols-1 sm:grid-cols-2 gap-2"
+            aria-label="Camera guidance and privacy controls"
+          >
+            <label className="flex items-center justify-between gap-3 min-h-touch px-3 py-2 rounded-xl bg-surface-2 border border-surface-border cursor-pointer focus-within:ring-2 focus-within:ring-primary-400">
+              <div className="min-w-0">
+                <span className="text-xs font-medium text-stone-100 block">
+                  Auto-Capture when steady
+                </span>
+                <span className="text-[11px] text-stone-300 block">
+                  Captures after 3 steady frames
+                </span>
+              </div>
+              <span className="relative inline-flex shrink-0">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={autoCaptureEnabled}
+                  checked={autoCaptureEnabled}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setAutoCaptureEnabled(next);
+                    announce(
+                      next
+                        ? "Auto-capture when steady enabled."
+                        : "Auto-capture when steady disabled.",
+                      "polite"
+                    );
+                  }}
+                  data-testid="vision-auto-capture-switch"
+                  className="peer sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none block w-11 h-6 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-stone-300 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-[transform,background-color] duration-150"
+                />
+              </span>
+            </label>
+
+            <label className="flex items-center justify-between gap-3 min-h-touch px-3 py-2 rounded-xl bg-surface-2 border border-surface-border cursor-pointer focus-within:ring-2 focus-within:ring-primary-400">
+              <div className="min-w-0">
+                <span className="text-xs font-medium text-stone-100 block">
+                  Private / Offline OCR Only
+                </span>
+                <span className="text-[11px] text-stone-300 block">
+                  On-device text reading, zero cloud calls
+                </span>
+              </div>
+              <span className="relative inline-flex shrink-0">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={offlineOcrOnly}
+                  checked={offlineOcrOnly}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setOfflineOcrOnly(next);
+                    announce(
+                      next
+                        ? "Private offline OCR enabled. Images stay on this device."
+                        : "Private offline OCR disabled. Cloud AI active when online.",
+                      "polite"
+                    );
+                  }}
+                  data-testid="vision-offline-ocr-switch"
+                  className="peer sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none block w-11 h-6 rounded-full bg-surface-3 border border-surface-border peer-checked:bg-primary-500/40 peer-checked:border-primary-400/60 transition-colors"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-stone-300 peer-checked:bg-primary-200 peer-checked:translate-x-5 transition-[transform,background-color] duration-150"
+                />
+              </span>
+            </label>
+          </div>
+        </section>
+
+        {/* History */}
+        {history.length > 1 && (
+          <div className="rounded-2xl bg-surface-1 border border-surface-border px-4 py-2">
+            <details>
+              <summary className="text-sm text-stone-300 cursor-pointer min-h-touch flex items-center select-none rounded-lg focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0">
+                Previous descriptions ({history.length})
+              </summary>
+              <ul className="mt-2 pb-2 space-y-2">
+                {history.map((entry) => (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      onClick={() => speechEngine.interrupt(entry.description)}
+                      className="w-full text-left bg-surface-2 border border-surface-border rounded-xl p-3 text-sm text-stone-200 hover:bg-surface-3 min-h-touch transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"
+                      aria-label={`Replay (${VISION_MODES[entry.mode]?.label ?? entry.mode}): ${entry.description.slice(0, 50)}...`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-primary-200">
-                          Q: {turn.question}
-                        </span>
-                        <span aria-hidden="true" className="font-mono text-[11px] text-stone-300">
-                          {turn.sourceLabel}
+                      <div
+                        aria-hidden="true"
+                        className="flex items-center justify-between text-xs text-stone-400 mb-1"
+                      >
+                        <span>{new Date(entry.timestamp).toLocaleTimeString()}</span>
+                        <span className="font-medium text-stone-300">
+                          {VISION_MODES[entry.mode]?.shortLabel ?? entry.mode}
                         </span>
                       </div>
-                      {turn.fallbackNotice && (
-                        <p className="text-[11px] text-amber-200">
-                          {turn.fallbackNotice}
-                        </p>
-                      )}
-                      <p className="text-sm text-stone-100 leading-relaxed">
-                        {turn.answer}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+                      {entry.description.slice(0, 150)}
+                      {entry.description.length > 150 ? "..." : ""}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
           </div>
-        </div>
-      )}
-
-      {/* Controls */}
-      <div className="bg-surface-0/95 border-t border-surface-border backdrop-blur px-4 py-4">
-        <div className="flex items-center justify-center gap-4 max-w-lg mx-auto">
-          {/* Upload button */}
-          <Button
-            variant="secondary"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Upload an image"
-          >
-            <IconUpload className="w-5 h-5 inline mr-1" /> Upload
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleFileUpload}
-            className="hidden"
-            aria-hidden="true"
-          />
-
-          {/* Capture button — large and prominent */}
-          <button
-            onClick={() => captureAndDescribe()}
-            disabled={state === "analyzing"}
-            className={`
-              w-20 h-20 rounded-full border-4
-              flex items-center justify-center
-              text-3xl font-bold transition-colors
-              focus-visible:ring-4 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900
-              ${
-                state === "analyzing"
-                  ? "bg-gray-600 border-gray-500 cursor-wait"
-                  : "bg-white border-primary-400 hover:bg-primary-100 active:bg-primary-200"
-              }
-            `}
-            aria-label={
-              state === "analyzing"
-                ? "Analyzing image, please wait"
-                : `Capture and describe in ${VISION_MODES[mode]?.label ?? mode} mode`
-            }
-          >
-            {state === "analyzing" ? (
-              <LoadingSpinner size="sm" label="" />
-            ) : (
-              <IconCaptureCircle className="w-12 h-12 text-primary-600" />
-            )}
-          </button>
-
-          {/* Repeat button */}
-          <Button
-            variant="secondary"
-            onClick={repeatDescription}
-            disabled={!description}
-            aria-label="Repeat last description"
-          >
-            <IconRefresh className="w-5 h-5 inline mr-1" /> Repeat
-          </Button>
-        </div>
+        )}
       </div>
-
-      {/* History */}
-      {history.length > 1 && (
-        <div className="bg-surface-1 border-t border-surface-border px-4 py-3">
-          <details className="max-w-3xl mx-auto">
-            <summary className="text-sm text-stone-400 cursor-pointer min-h-touch flex items-center select-none rounded-lg focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0">
-              Previous descriptions ({history.length})
-            </summary>
-            <ul className="mt-2 space-y-2">
-              {history.map((entry) => (
-                <li key={entry.id}>
-                  <button
-                    onClick={() => speechEngine.interrupt(entry.description)}
-                    className="w-full text-left bg-surface-2 border border-surface-border rounded-xl p-3 text-sm text-stone-300 hover:bg-surface-3 min-h-touch transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0"
-                    aria-label={`Replay (${VISION_MODES[entry.mode]?.label ?? entry.mode}): ${entry.description.slice(0, 50)}...`}
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="flex items-center justify-between text-xs text-stone-500 mb-1"
-                    >
-                      <span>{new Date(entry.timestamp).toLocaleTimeString()}</span>
-                      <span className="font-medium text-stone-400">
-                        {VISION_MODES[entry.mode]?.shortLabel ?? entry.mode}
-                      </span>
-                    </div>
-                    {entry.description.slice(0, 150)}
-                    {entry.description.length > 150 ? "..." : ""}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </details>
-        </div>
-      )}
     </PageShell>
   );
 }

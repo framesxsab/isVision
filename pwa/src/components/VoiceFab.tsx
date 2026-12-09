@@ -124,7 +124,7 @@ export function VoiceFab() {
   return (
     <div
       className="fixed right-4 sm:right-6 lg:right-8 z-50 pointer-events-none"
-      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 6.25rem)" }}
+      style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + var(--voice-fab-bottom, 5.5rem))" }}
     >
       <button
         type="button"
@@ -137,33 +137,22 @@ export function VoiceFab() {
         className={`
           pointer-events-auto group relative
           flex items-center justify-center
-          w-16 h-16 lg:w-[72px] lg:h-[72px]
+          w-14 h-14
           rounded-full
-          text-white
-          shadow-[0_18px_50px_-12px_rgba(251,146,60,0.55)]
-          transition-all duration-200
-          focus-visible:ring-4 focus-visible:ring-primary-300 focus-visible:ring-offset-4 focus-visible:ring-offset-surface-0
+          shadow-[0_8px_24px_-8px_rgba(0,0,0,0.75)]
+          transition-colors duration-150
+          focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
           ${
             isListening
-              ? "bg-rose-500 ring-4 ring-rose-300/60 animate-pulse"
-              : "bg-gradient-to-br from-primary-400 to-yellow-500 hover:scale-105 active:scale-95"
+              ? "bg-rose-700 text-white border-2 border-rose-300 ring-4 ring-rose-400/40 motion-safe:animate-pulse"
+              : "bg-surface-2 text-[var(--accent-primary)] border-2 border-[var(--accent-primary)]/75 hover:bg-surface-3 hover:border-[var(--accent-primary)] active:bg-surface-4"
           }
         `}
       >
-        {/* Soft halo so a blind user's sighted helper can spot the affordance
-            from across a room. Decorative, hidden from AT. */}
-        <span
-          aria-hidden="true"
-          className={`absolute inset-0 -z-10 rounded-full blur-2xl transition-opacity duration-300 ${
-            isListening
-              ? "bg-rose-400/70 opacity-100"
-              : "bg-primary-400/60 opacity-60 group-hover:opacity-90"
-          }`}
-        />
         {isListening ? (
-          <IconEar className="w-7 h-7 lg:w-8 lg:h-8" />
+          <IconEar className="w-6 h-6" />
         ) : (
-          <IconMicrophone className="w-7 h-7 lg:w-8 lg:h-8" />
+          <IconMicrophone className="w-6 h-6" />
         )}
       </button>
     </div>

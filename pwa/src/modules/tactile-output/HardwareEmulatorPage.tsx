@@ -6,8 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/Button";
-import { IconArrowLeft } from "@/components/Icons";
-import { toggleActive, toggleInactive } from "@/components/PageShell";
+import { PageShell, toggleActive, toggleInactive } from "@/components/PageShell";
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { bridgeClient } from "@/core/bridge/bridgeClient";
 import type { BrailleInputEvent } from "@/core/bridge/bridgeTypes";
@@ -163,26 +162,8 @@ export default function HardwareEmulatorPage() {
   }, [currentFrame, totalFrames, announce]);
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header
-        style={{ top: "var(--kiosk-bar-height, 0px)" }}
-        className="sticky z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3"
-      >
-        <div className="flex items-center justify-between max-w-2xl mx-auto">
-          <Button variant="ghost" onClick={() => navigate(-1)} aria-label="Back">
-            <IconArrowLeft className="w-5 h-5 inline mr-1" /> Back
-          </Button>
-          <h1
-            tabIndex={-1}
-            className="text-lg font-bold text-white rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
-          >
-            Hardware Emulator
-          </h1>
-          <div className="w-16" />
-        </div>
-      </header>
-
-      <div className="flex-1 px-4 py-5 pb-nav max-w-2xl mx-auto w-full space-y-6">
+    <PageShell title="Hardware Emulator" accent="amber" onBack={() => navigate(-1)}>
+      <div className="flex-1 px-4 sm:px-6 py-5 pb-nav max-w-3xl mx-auto w-full space-y-6">
         <section aria-label="Compact protocol input">
           <label htmlFor="emulator-input" className="block text-sm font-medium text-stone-100 mb-2">
             Compact protocol
@@ -377,7 +358,7 @@ export default function HardwareEmulatorPage() {
           </p>
         </section>
       </div>
-    </div>
+    </PageShell>
   );
 }
 
@@ -423,7 +404,7 @@ function Cell({
           aria-hidden="true"
           className={`w-4 h-4 rounded-full border ${
             active(dot)
-              ? "bg-primary-400 border-primary-200 shadow-[0_0_8px_currentColor] text-primary-100"
+              ? "bg-[var(--accent-primary)] border-amber-200"
               : "bg-surface-1 border-surface-border"
           }`}
         />

@@ -107,6 +107,7 @@ test.describe("Settings action buttons", () => {
   test("Cache language tables button is visible and renders a hint", async ({ page }) => {
     await page.goto("/settings");
     await page.waitForLoadState("networkidle");
+    await page.getByTestId("settings-disclosure-offline").click();
 
     const button = page.getByRole("button", {
       name: "Pre-fetch language tables so they're available offline",

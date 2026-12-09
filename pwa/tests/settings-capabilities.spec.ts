@@ -65,6 +65,7 @@ test.describe("Settings device capability diagnostics", () => {
   test("renders every capability row with a status and a next action", async ({ page }) => {
     await page.goto("/settings");
     await page.waitForLoadState("networkidle");
+    await page.getByTestId("settings-disclosure-capabilities").click();
 
     const list = page.locator(SETTINGS_LIST);
     await expect(list).toBeVisible();
@@ -83,6 +84,7 @@ test.describe("Settings device capability diagnostics", () => {
   test("available branch: core Chromium APIs report Available", async ({ page }) => {
     await page.goto("/settings");
     await page.waitForLoadState("networkidle");
+    await page.getByTestId("settings-disclosure-capabilities").click();
 
     // These three are guaranteed on localhost-served headless Chromium —
     // they anchor the "available" side of the branch coverage.
@@ -98,6 +100,7 @@ test.describe("Settings device capability diagnostics", () => {
     await stripCapability(page, "serial");
     await page.goto("/settings");
     await page.waitForLoadState("networkidle");
+    await page.getByTestId("settings-disclosure-capabilities").click();
 
     const row = page.locator(`${SETTINGS_LIST} li[aria-label^="Web Serial:"]`);
     await expect(row).toHaveAttribute("aria-label", /Web Serial: Needs fallback\./);
@@ -112,6 +115,7 @@ test.describe("Settings device capability diagnostics", () => {
     await stripCapability(page, "clipboard");
     await page.goto("/settings");
     await page.waitForLoadState("networkidle");
+    await page.getByTestId("settings-disclosure-capabilities").click();
 
     await expect(page.locator(`${SETTINGS_LIST} li[aria-label^="WebHID:"]`))
       .toHaveAttribute("aria-label", /WebHID: Needs fallback\./);

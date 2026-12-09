@@ -40,7 +40,7 @@ export function ElementHighlight({ element }: HighlightProps) {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed z-50 border-2 border-primary-400 bg-primary-400/10 rounded transition-all duration-75"
+      className="pointer-events-none fixed z-50 border-2 border-primary-400 bg-primary-400/10 rounded transition-opacity duration-150"
       style={{
         top: rect.top,
         left: rect.left,

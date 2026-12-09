@@ -68,17 +68,17 @@ export function PageShell({
       {/* ── Header ─────────────────────────────────────────────── */}
       <header
         style={{ top: "var(--kiosk-bar-height, 0px)" }}
-        className="sticky z-30 bg-surface-0/95 backdrop-blur-lg border-b border-surface-border"
+        className="sticky z-30 bg-surface-0 border-b border-surface-border"
       >
-        {/* thin coloured accent line at the very top */}
+        {/* thin subtle accent hairline at the very top */}
         {accent && (
           <div
             aria-hidden="true"
-            className={`h-[2px] w-full bg-gradient-to-r ${accentLineColors[accent]}`}
+            className={`h-px w-full bg-gradient-to-r ${accentLineColors[accent]}`}
           />
         )}
 
-        <div className={`flex items-center justify-between gap-3 px-4 sm:px-6 py-3 ${maxW} mx-auto`}>
+        <div className={`sticky-header-inner flex items-center justify-between gap-3 px-4 sm:px-6 py-3 ${maxW} mx-auto`}>
           {/* Back */}
           <button
             type="button"
@@ -86,8 +86,8 @@ export function PageShell({
             aria-label={`Go back to ${backTo === "/" ? "home" : "previous page"}`}
             className="
               inline-flex items-center gap-1.5
-              text-sm font-medium text-stone-400
-              hover:text-stone-100 transition-colors
+              text-sm font-medium text-stone-300
+              hover:text-white transition-colors
               min-h-touch min-w-touch
               rounded-lg px-2 -ml-2
               focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0
@@ -124,7 +124,7 @@ export function PageShell({
 export function SectionLabel({ label, className = "" }: { label: string; className?: string }) {
   return (
     <h2
-      className={`text-[10px] font-semibold uppercase tracking-[0.22em] text-stone-500 mb-3 ${className}`}
+      className={`text-xs font-semibold uppercase tracking-[0.16em] text-stone-300 mb-3 ${className}`}
     >
       {label}
     </h2>
@@ -139,11 +139,11 @@ export function SectionLabel({ label, className = "" }: { label: string; classNa
 export const toggleActive =
   "min-h-touch rounded-lg border bg-primary-500/20 border-primary-400/60 text-primary-100 font-semibold focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0";
 export const toggleInactive =
-  "min-h-touch rounded-lg border bg-surface-2 border-surface-border text-stone-400 hover:text-stone-200 hover:bg-surface-3 font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0";
+  "min-h-touch rounded-lg border bg-surface-2 border-surface-border text-stone-300 hover:text-white hover:bg-surface-3 font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0";
 
 /** Shared textarea / readonly-output style. */
 export const textareaClass =
-  "w-full bg-surface-1 text-stone-100 border border-surface-border rounded-xl px-4 py-3 leading-relaxed placeholder:text-stone-600 focus:border-primary-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors";
+  "w-full bg-surface-1 text-stone-100 border border-surface-border rounded-xl px-4 py-3 leading-relaxed placeholder:text-stone-400 focus:border-primary-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 transition-colors";
 
 /** Shared section-card container. */
 export const sectionCard = "bg-surface-1 border border-surface-border rounded-2xl p-4 sm:p-5";

@@ -34,16 +34,21 @@ export default {
           900: "#713f12",
           950: "#422006",
         },
-        // Neutral surface tokens — warmer than pure stone, easier on the eyes
-        // in dark mode while still meeting AA contrast against white text.
+        // Neutral surface tokens — driven by CSS RGB variables so Tailwind opacity
+        // modifiers work in both Warm Obsidian default and High-Contrast themes.
         surface: {
-          0: "#07090c",
-          1: "#0c1117",
-          2: "#121821",
-          3: "#1a2230",
-          4: "#232d3d",
-          border: "#2a3445",
-          divider: "#1f2937",
+          0: "rgb(var(--surface-0-rgb) / <alpha-value>)",
+          1: "rgb(var(--surface-1-rgb) / <alpha-value>)",
+          2: "rgb(var(--surface-2-rgb) / <alpha-value>)",
+          3: "rgb(var(--surface-3-rgb) / <alpha-value>)",
+          4: "rgb(var(--surface-4-rgb) / <alpha-value>)",
+          border: "rgb(var(--surface-border-rgb) / <alpha-value>)",
+          divider: "rgb(var(--surface-divider-rgb) / <alpha-value>)",
+        },
+        // Elevate muted stone-500 so all legacy muted text meets WCAG AA (>= 5.3:1)
+        // against solid Warm Obsidian surfaces (#0a0d12 / #121821 / #181f2a / #202937).
+        stone: {
+          500: "#a39d96",
         },
       },
       minHeight: {

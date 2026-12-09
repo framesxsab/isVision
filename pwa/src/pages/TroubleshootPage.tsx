@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/Button";
-import { IconArrowLeft } from "@/components/Icons";
+import { PageShell } from "@/components/PageShell";
 import { InstallPrompt } from "@/components/InstallPrompt";
 import { useAnnounce } from "@/core/a11y/AriaLive";
 import { useSettingsStore } from "@/core/store/settingsStore";
@@ -206,26 +206,8 @@ export default function TroubleshootPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header
-        style={{ top: "var(--kiosk-bar-height, 0px)" }}
-        className="sticky z-30 bg-gray-900/95 backdrop-blur border-b border-gray-700 px-4 py-3"
-      >
-        <div className="flex items-center justify-between max-w-lg mx-auto">
-          <Button variant="ghost" onClick={() => navigate("/settings")} aria-label="Back to settings">
-            <IconArrowLeft className="w-5 h-5 inline mr-1" /> Settings
-          </Button>
-          <h1
-            tabIndex={-1}
-            className="text-lg font-bold text-white rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
-          >
-            Troubleshoot
-          </h1>
-          <div className="w-20" />
-        </div>
-      </header>
-
-      <div className="flex-1 px-4 py-5 pb-nav max-w-lg mx-auto w-full space-y-6">
+    <PageShell title="Troubleshoot" accent="amber" backTo="/settings">
+      <div className="flex-1 px-4 sm:px-6 py-5 pb-nav max-w-3xl mx-auto w-full space-y-6">
         <section
           aria-label="Summary"
           className={`rounded-2xl border p-4 ${
@@ -273,7 +255,7 @@ export default function TroubleshootPage() {
         <EnvironmentCheckSection />
         <MigrationSection />
       </div>
-    </div>
+    </PageShell>
   );
 }
 
@@ -292,7 +274,7 @@ function CapabilityRow({ row }: { row: Row }) {
     >
       <div className="flex items-start gap-3" aria-hidden="true">
         <span
-          className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full ${tone.dot} shadow-[0_0_8px_currentColor]`}
+          className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full ${tone.dot}`}
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline justify-between gap-2 flex-wrap">

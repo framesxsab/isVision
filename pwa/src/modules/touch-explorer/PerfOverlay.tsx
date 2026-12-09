@@ -43,7 +43,7 @@ export function PerfOverlay({ containerRef, visible }: PerfOverlayProps) {
   return (
     <div
       aria-hidden="true"
-      className="fixed bottom-3 right-3 z-40 rounded-lg border border-surface-border bg-surface-0/90 backdrop-blur px-3 py-1.5 font-mono text-xs text-stone-400 pointer-events-none"
+      className="fixed bottom-3 right-3 z-40 rounded-lg border border-surface-border bg-surface-1 px-3 py-1.5 font-mono text-xs text-stone-300 pointer-events-none"
     >
       {fps} fps · {elementCount} regions
     </div>

@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AriaLiveProvider,
   createAnnouncementDeduplicator,
+  createAriaLiveChannel,
   DEFAULT_DEDUPE_WINDOW_MS,
+  useAnnounce,
 } from "./AriaLive";
 import { getNextRovingIndex, resolveOnboardingFastPath } from "./rovingFocus";
 import { getRouteTitle } from "../hooks/useRouteAnnounce";
@@ -95,5 +100,69 @@ describe("resolveOnboardingFastPath", () => {
     expect(resolveOnboardingFastPath("https://evil.example")).toBe("/reader");
     expect(resolveOnboardingFastPath("/vault")).toBe("/vault");
     expect(resolveOnboardingFastPath("/ai-vision")).toBe("/ai-vision");
+  });
+});
+
+describe("createAriaLiveChannel & AriaLiveProvider isolation", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("clears then emits normalized text after 50ms independently per channel and stops after dispose", () => {
+    vi.useFakeTimers();
+    const channel = createAriaLiveChannel();
+    const notifications: Array<{ polite: string; assertive: string }> = [];
+    const unsubscribe = channel.subscribe(() => {
+      notifications.push(channel.getSnapshot());
+    });
+
+    expect(channel.announce("Loaded 10 mg doc", "polite")).toBe(true);
+    expect(channel.announce("Loaded 10 mg doc", "polite")).toBe(false);
+    expect(channel.announce("Urgent alert", "assertive")).toBe(true);
+
+    expect(channel.getSnapshot()).toEqual({ polite: "", assertive: "" });
+    vi.advanceTimersByTime(50);
+    expect(channel.getSnapshot()).toEqual({
+      polite: "Loaded 10 milligrams doc",
+      assertive: "Urgent alert",
+    });
+
+    vi.advanceTimersByTime(400);
+    expect(channel.announce("Next item", "polite")).toBe(true);
+    expect(channel.getSnapshot().polite).toBe("");
+
+    channel.dispose();
+    vi.advanceTimersByTime(50);
+    expect(channel.getSnapshot().polite).toBe("");
+    expect(channel.announce("After dispose", "polite")).toBe(false);
+    expect(notifications.length).toBeGreaterThan(0);
+    unsubscribe();
+  });
+
+  it("does not re-render AriaLiveProvider consumers when announce() fires", () => {
+    vi.useFakeTimers();
+    let renderCount = 0;
+    let capturedAnnounce: ((msg: string) => void) | null = null;
+
+    function Consumer() {
+      renderCount += 1;
+      capturedAnnounce = useAnnounce();
+      return createElement("div", { "data-testid": "consumer" }, "ready");
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(AriaLiveProvider, null, createElement(Consumer))
+    );
+
+    expect(renderCount).toBe(1);
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('aria-atomic="true"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="assertive"');
+    expect(html).toContain('role="alert"');
+
+    capturedAnnounce!("Updated status");
+    vi.advanceTimersByTime(60);
+    expect(renderCount).toBe(1);
   });
 });

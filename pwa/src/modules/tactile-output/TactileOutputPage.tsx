@@ -1214,7 +1214,7 @@ export default function TactileOutputPage() {
         </div>
       </div>
 
-      <div className="fixed bottom-above-nav left-0 right-0 bg-surface-0/95 backdrop-blur border-t border-surface-border px-4 py-3">
+      <div className="fixed bottom-above-nav left-0 right-0 bg-surface-0 border-t border-surface-border px-4 py-3">
         <div className="max-w-3xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2">
           <Button variant="secondary" onClick={copyFrames} aria-keyshortcuts="C">
             Copy (C)

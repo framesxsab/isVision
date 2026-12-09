@@ -112,6 +112,7 @@ function findNextHorizontalRegion(
 
 export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfaceProps) {
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const cachedRectRef = useRef<DOMRect | null>(null);
   const activeIndexRef = useRef<number | null>(null);
   const lastMoveAtRef = useRef(0);
   const dwellTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -127,6 +128,29 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
   const announce = useAnnounce();
   const hapticEnabled = useSettingsStore((s) => s.hapticEnabled);
   const spatialAudioEnabled = useSettingsStore((s) => s.spatialAudioEnabled);
+
+  const updateCachedRect = useCallback(() => {
+    cachedRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
+  }, []);
+
+  useEffect(() => {
+    updateCachedRect();
+    const surface = surfaceRef.current;
+    const observer =
+      typeof ResizeObserver !== "undefined" && surface
+        ? new ResizeObserver(() => updateCachedRect())
+        : null;
+    if (observer && surface) {
+      observer.observe(surface);
+    }
+    window.addEventListener("resize", updateCachedRect, { passive: true });
+    window.addEventListener("scroll", updateCachedRect, { passive: true, capture: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", updateCachedRect);
+      window.removeEventListener("scroll", updateCachedRect, true);
+    };
+  }, [updateCachedRect, layout, compact]);
 
   useEffect(() => {
     clearTimeout(dwellTimerRef.current);
@@ -201,7 +225,11 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
       const surface = surfaceRef.current;
       if (!surface || layout.lines.length === 0) return;
 
-      const rect = surface.getBoundingClientRect();
+      let rect = cachedRectRef.current;
+      if (!rect) {
+        rect = surface.getBoundingClientRect();
+        cachedRectRef.current = rect;
+      }
       if (rect.width <= 0 || rect.height <= 0) return;
 
       const nx = (clientX - rect.left) / rect.width;
@@ -262,9 +290,10 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
 
   const handlePointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
+      updateCachedRect();
       exploreViewportPoint(e.clientX, e.clientY, true);
     },
-    [exploreViewportPoint]
+    [exploreViewportPoint, updateCachedRect]
   );
 
   const handlePointerMove = useCallback(
@@ -288,12 +317,13 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
 
   const handleTouchStart = useCallback(
     (e: TouchEvent<HTMLDivElement>) => {
+      updateCachedRect();
       const touch = e.touches[0];
       if (touch) {
         exploreViewportPoint(touch.clientX, touch.clientY, true);
       }
     },
-    [exploreViewportPoint]
+    [exploreViewportPoint, updateCachedRect]
   );
 
   const handleTouchMove = useCallback(
@@ -396,7 +426,7 @@ export function OcrDocumentSurface({ layout, compact = false }: OcrDocumentSurfa
         onKeyDown={handleKeyDown}
         className={`relative w-full ${
           compact ? "min-h-[260px]" : "min-h-[340px]"
-        } aspect-[4/3] rounded-2xl bg-gray-950 border-2 border-surface-border touch-none select-none overflow-hidden cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400`}
+        } aspect-[4/3] rounded-2xl bg-surface-0 border-2 border-surface-border touch-none select-none overflow-hidden cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400`}
       >
         {layout.lines.map((line, idx) => {
           const isActive = activeIndex === idx;
